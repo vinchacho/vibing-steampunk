@@ -31,6 +31,7 @@ import (
 
 // highImpactUsageXML builds a usageReferences response with n distinct
 // callers spread over two packages — n >= 25 classifies as risk "high".
+
 func highImpactUsageXML(n int) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
@@ -321,7 +322,7 @@ func TestRenameUnderBlockSingleConfirmSuffices(t *testing.T) {
 	if result.Impact == nil || result.Impact.Risk != riskHigh {
 		t.Fatalf("Impact = %+v, want attached summary with risk %q", result.Impact, riskHigh)
 	}
-	if n := countCalls(mock.calls, isDeleteCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isDeleteCall); n != 1 {
 		t.Fatalf("DELETE requests = %d, want exactly 1 (old object deleted once, on the confirmed retry)", n)
 	}
 	if idx := callIndex(mock.calls, isPutCall); idx < 0 {
@@ -695,7 +696,7 @@ func TestEditSourceUnderBlockConfirmRetry(t *testing.T) {
 	if result.Impact == nil || result.Impact.Risk != riskHigh {
 		t.Fatalf("Impact = %+v, want attached summary with risk %q", result.Impact, riskHigh)
 	}
-	if n := countCalls(mock.calls, isPutCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isPutCall); n != 1 {
 		t.Fatalf("PUT requests = %d, want exactly 1 (single confirmed write)", n)
 	}
 

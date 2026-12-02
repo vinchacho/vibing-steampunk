@@ -13,34 +13,6 @@ import (
 	"github.com/vinchacho/vibing-steampunk/pkg/adt"
 )
 
-func TestValidateWriteSourceResult(t *testing.T) {
-	tests := []struct {
-		name    string
-		result  *adt.WriteSourceResult
-		wantErr string
-	}{
-		{name: "success", result: &adt.WriteSourceResult{Success: true}},
-		{name: "nil result", wantErr: "no result"},
-		{name: "diagnostic", result: &adt.WriteSourceResult{Message: "synthetic syntax failure"}, wantErr: "synthetic syntax failure"},
-		{name: "missing diagnostic", result: &adt.WriteSourceResult{}, wantErr: "without a diagnostic"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateWriteSourceResult(tt.result)
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("validateWriteSourceResult() error = %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("validateWriteSourceResult() error = %v, want substring %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
 // --- Impact-gate confirm round-trip through the MCP handler layer ---
 //
 // pkg/adt's routed mock (methodPathMock) is test-internal to that package,
@@ -153,7 +125,7 @@ func newImpactGateTestServer() *Server {
 
 var testImpactTokenPattern = regexp.MustCompile(`impact-confirm-[0-9a-f]{32}`)
 
-func resultText(t *testing.T, result *mcp.CallToolResult) string {
+func impactResultText(t *testing.T, result *mcp.CallToolResult) string {
 	t.Helper()
 	if result == nil || len(result.Content) == 0 {
 		t.Fatal("tool result has no content")
@@ -186,9 +158,9 @@ func TestHandleWriteSourceImpactConfirmRoundTrip(t *testing.T) {
 		t.Fatalf("handleWriteSource() transport error = %v", err)
 	}
 	if !result.IsError {
-		t.Fatalf("blocked write: IsError = false, text: %s", resultText(t, result))
+		t.Fatalf("blocked write: IsError = false, text: %s", impactResultText(t, result))
 	}
-	blockedText := resultText(t, result)
+	blockedText := impactResultText(t, result)
 	token := testImpactTokenPattern.FindString(blockedText)
 	if token == "" {
 		t.Fatalf("blocked write text carries no impact-confirm token: %s", blockedText)
@@ -201,9 +173,9 @@ func TestHandleWriteSourceImpactConfirmRoundTrip(t *testing.T) {
 		t.Fatalf("confirmed retry transport error = %v", err)
 	}
 	if retry.IsError {
-		t.Fatalf("confirmed retry: IsError = true, text: %s", resultText(t, retry))
+		t.Fatalf("confirmed retry: IsError = true, text: %s", impactResultText(t, retry))
 	}
-	if text := resultText(t, retry); !strings.Contains(text, `"success": true`) {
+	if text := impactResultText(t, retry); !strings.Contains(text, `"success": true`) {
 		t.Fatalf("confirmed retry text lacks success marker: %s", text)
 	}
 
@@ -213,9 +185,9 @@ func TestHandleWriteSourceImpactConfirmRoundTrip(t *testing.T) {
 		t.Fatalf("token-reuse call transport error = %v", err)
 	}
 	if !reuse.IsError {
-		t.Fatalf("token reuse: IsError = false, text: %s", resultText(t, reuse))
+		t.Fatalf("token reuse: IsError = false, text: %s", impactResultText(t, reuse))
 	}
-	if reissued := testImpactTokenPattern.FindString(resultText(t, reuse)); reissued == "" || reissued == token {
+	if reissued := testImpactTokenPattern.FindString(impactResultText(t, reuse)); reissued == "" || reissued == token {
 		t.Fatalf("token reuse must re-block with a fresh token, got %q (consumed %q)", reissued, token)
 	}
 }
@@ -240,16 +212,16 @@ func TestUniversalEditImpactConfirmRoundTrip(t *testing.T) {
 
 	blocked := call(map[string]any{"source": "REPORT ztest.", "mode": "update"})
 	if !blocked.IsError {
-		t.Fatalf("blocked universal edit: IsError = false, text: %s", resultText(t, blocked))
+		t.Fatalf("blocked universal edit: IsError = false, text: %s", impactResultText(t, blocked))
 	}
-	token := testImpactTokenPattern.FindString(resultText(t, blocked))
+	token := testImpactTokenPattern.FindString(impactResultText(t, blocked))
 	if token == "" {
-		t.Fatalf("blocked universal edit carries no token: %s", resultText(t, blocked))
+		t.Fatalf("blocked universal edit carries no token: %s", impactResultText(t, blocked))
 	}
 
 	retry := call(map[string]any{"source": "REPORT ztest.", "mode": "update", "confirm": token})
 	if retry.IsError {
-		t.Fatalf("confirmed universal edit: IsError = true, text: %s", resultText(t, retry))
+		t.Fatalf("confirmed universal edit: IsError = true, text: %s", impactResultText(t, retry))
 	}
 }
 

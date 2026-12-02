@@ -275,9 +275,9 @@ func pinImpactNow(t *testing.T) {
 	t.Cleanup(func() { impactNow = prev })
 }
 
-// readRequestBody drains a recorded mock request body (the mock never
+// readRecordedBody drains a recorded mock request body (the mock never
 // consumes it, so it is still readable after the call).
-func readRequestBody(t *testing.T, req *http.Request) string {
+func readRecordedBody(t *testing.T, req *http.Request) string {
 	t.Helper()
 	if req.Body == nil {
 		return ""
@@ -465,11 +465,11 @@ func TestRecentTransportTouchesCollapsesTasksToParent(t *testing.T) {
 			t.Fatalf("request %d path = %s, want datapreview/freestyle", i, req.URL.Path)
 		}
 	}
-	e071SQL := readRequestBody(t, mock.requests[0])
+	e071SQL := readRecordedBody(t, mock.requests[0])
 	if !containsAll(e071SQL, "FROM E071", "PGMID = 'R3TR'", "OBJECT = 'CLAS'", "OBJ_NAME = 'ZCL_DEMO'") {
 		t.Fatalf("E071 SQL %q must filter on R3TR/CLAS/ZCL_DEMO", e071SQL)
 	}
-	e070SQL := readRequestBody(t, mock.requests[1])
+	e070SQL := readRecordedBody(t, mock.requests[1])
 	if !containsAll(e070SQL, "FROM E070", "'A4HK900100'", "'A4HK900101'") {
 		t.Fatalf("E070 SQL %q must select headers for both E071 transports", e070SQL)
 	}

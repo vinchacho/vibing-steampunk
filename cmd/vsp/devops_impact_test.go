@@ -33,18 +33,18 @@ func TestFormatImpactLine(t *testing.T) {
 	}
 }
 
-func TestConfirmImpactContext(t *testing.T) {
+func TestWithConfirmImpact(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().String("confirm-impact", "", "")
 
-	if ctx := confirmImpactContext(cmd); ctx != context.Background() {
+	if ctx := withConfirmImpact(context.Background(), cmd); ctx != context.Background() {
 		t.Error("empty --confirm-impact must return the background ctx unchanged")
 	}
 
 	if err := cmd.Flags().Set("confirm-impact", "impact-confirm-x"); err != nil {
 		t.Fatalf("setting flag: %v", err)
 	}
-	if ctx := confirmImpactContext(cmd); ctx == context.Background() {
+	if ctx := withConfirmImpact(context.Background(), cmd); ctx == context.Background() {
 		t.Error("set --confirm-impact must wrap the ctx with the token")
 	}
 }

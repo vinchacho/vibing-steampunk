@@ -34,7 +34,11 @@ var objectTypeMapping = map[string]struct {
 //	Phase 3: Mass activate all objects
 func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = applyImpactConfirm(ctx, request)
+	return s.longCall(ctx, request, "deploy_zip", s.deployZip)
+}
 
+// deployZip is handleDeployZip without the call budget (see longCall).
+func (s *Server) deployZip(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	// Parse parameters
 	source, _ := request.GetArguments()["source"].(string)
 	if source == "" {
@@ -63,16 +67,12 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 	}
 
 	// Get ZIP data
-	zipData := deps.GetDependencyZIP(source)
-	if zipData == nil {
-		available := deps.GetAvailableDependencies()
-		var names []string
-		for _, d := range available {
-			if d.Available {
-				names = append(names, d.Name)
-			}
-		}
-		return newToolResultError(fmt.Sprintf("Source '%s' not found. Available: %s", source, strings.Join(names, ", "))), nil
+	// An embedded archive can be known and still be empty, because it is baked in
+	// at build time; unpacking those zero bytes reports a successful deployment
+	// of nothing.
+	zipData, derr := deps.RequireDependencyZIP(source)
+	if derr != nil {
+		return newToolResultError(derr.Error()), nil
 	}
 
 	var sb strings.Builder
@@ -141,6 +141,13 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 	if dryRun {
 		sb.WriteString("Dry run - no changes made.\n")
 		return mcp.NewToolResultText(sb.String()), nil
+	}
+
+	// Everything above is local: the ZIP and the plan. From here on objects are
+	// created, written and activated, so a read-only server stops here, before
+	// the first request, rather than reporting one refusal per object.
+	if gateErr := s.adtClient.Safety().CheckOperation(adt.OpCreate, "DeployZip"); gateErr != nil {
+		return newToolResultError(gateErr.Error() + " (dry_run=true shows the plan)"), nil
 	}
 
 	if len(deployable) == 0 {
@@ -217,12 +224,6 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 	// ================================================================
 	// PHASE 2: Upload source (Lock → UpdateSource → Unlock, NO syntax check)
 	// ================================================================
-	// Deliberately NOT create-fill-exempted from the impact gate: phase 1
-	// tolerates "already exists", so phase 2 uploads source to PRE-EXISTING
-	// objects as well as freshly created ones. A blanket withImpactCreateFill
-	// here would bypass block-mode gating on existing objects; instead each
-	// UpdateSource enforces at the primitive (per-object blocks surface in
-	// uploadFailures with their confirm tokens).
 	sb.WriteString("Phase 2: Uploading source code...\n")
 	var uploadSuccess, uploadFailed int
 	var uploadFailures []string
@@ -239,8 +240,21 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 
 		fmt.Fprintf(&sb, "  [%d/%d] Upload %s %s... ", i+1, len(deployable), obj.Type, obj.Name)
 
+		// Run UpdateSource's own gate here, before the lock. Called from
+		// inside the lock window it resolves the object's package over the
+		// wire — a stateless request that retires the session the lock handle
+		// belongs to, so the upload comes back 423 (issue #91). The returned
+		// context carries the result of that check for this object only.
+		objCtx, err := s.adtClient.PrepareSourceUpdate(ctx, objectURL, "")
+		if err != nil {
+			fmt.Fprintf(&sb, "BLOCKED: %v\n", err)
+			uploadFailed++
+			uploadFailures = append(uploadFailures, fmt.Sprintf("%s %s: %v", obj.Type, obj.Name, err))
+			continue
+		}
+
 		// Lock
-		lockResult, err := s.adtClient.LockObject(ctx, objectURL, "MODIFY")
+		lockResult, err := s.adtClient.LockObject(objCtx, objectURL, "MODIFY")
 		if err != nil {
 			fmt.Fprintf(&sb, "LOCK FAIL: %v\n", err)
 			uploadFailed++
@@ -249,21 +263,31 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 		}
 
 		// Upload source (no syntax check!)
-		err = s.adtClient.UpdateSource(ctx, sourceURL, obj.MainSource, lockResult.LockHandle, "")
+		err = s.adtClient.UpdateSource(objCtx, sourceURL, obj.MainSource, lockResult.LockHandle, "")
 		if err != nil {
-			// Always try to unlock even if upload fails
-			_ = s.adtClient.UnlockObject(ctx, objectURL, lockResult.LockHandle)
+			// Always try to unlock even if upload fails — on a context of its
+			// own: the upload may have failed because objCtx ran out (a call
+			// budget), and an UNLOCK on it would fail before it was sent.
+			unlockErr := s.unlockAfterUpload(objCtx, objectURL, lockResult.LockHandle)
 			fmt.Fprintf(&sb, "UPLOAD FAIL: %v\n", err)
 			uploadFailed++
 			uploadFailures = append(uploadFailures, fmt.Sprintf("%s %s: upload failed: %v", obj.Type, obj.Name, err))
+			if unlockErr != nil {
+				uploadFailures = append(uploadFailures,
+					fmt.Sprintf("%s %s: LEFT LOCKED — unlock also failed: %v (clear it in SM12, or wait for the ADT session timeout)", obj.Type, obj.Name, unlockErr))
+			}
 			continue
 		}
 
-		// Unlock
-		err = s.adtClient.UnlockObject(ctx, objectURL, lockResult.LockHandle)
+		// Unlock, also when the call's budget ran out during the upload.
+		err = s.unlockAfterUpload(objCtx, objectURL, lockResult.LockHandle)
 		if err != nil {
+			// Not fatal for the source, which is written — but the object is
+			// left locked, so it is fatal for the next person to touch it and
+			// must not be swallowed into the summary as a success.
 			fmt.Fprintf(&sb, "UNLOCK FAIL: %v\n", err)
-			// Source was uploaded, just couldn't unlock - not fatal
+			uploadFailures = append(uploadFailures,
+				fmt.Sprintf("%s %s: source uploaded but LEFT LOCKED: %v (clear it in SM12, or wait for the ADT session timeout)", obj.Type, obj.Name, err))
 		}
 
 		fmt.Fprintf(&sb, "ok\n")
@@ -315,4 +339,13 @@ func (s *Server) handleDeployZip(ctx context.Context, request mcp.CallToolReques
 	}
 
 	return mcp.NewToolResultText(sb.String()), nil
+}
+
+// unlockAfterUpload releases a deploy_zip lock on a context detached from
+// ctx's cancellation, with a deadline of its own, so the UNLOCK is sent even
+// when the call's budget ran out inside the lock window.
+func (s *Server) unlockAfterUpload(ctx context.Context, objectURL, lockHandle string) error {
+	unlockCtx, cancel := adt.CleanupContext(ctx)
+	defer cancel()
+	return s.adtClient.UnlockObject(unlockCtx, objectURL, lockHandle)
 }

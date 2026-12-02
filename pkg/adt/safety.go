@@ -71,6 +71,13 @@ type SafetyConfig struct {
 	// Use --allow-transportable-edits or SAP_ALLOW_TRANSPORTABLE_EDITS=true to enable
 	AllowTransportableEdits bool
 
+	// TransportChoice says what a write to a transportable object does when
+	// no request is named: "auto" (or empty) picks one the way the editor
+	// would — the object's own, else an open request of the user's that
+	// fits — and creates one when none does and transports are enabled;
+	// "off" leaves the choice to SAP, which generates a request per write.
+	TransportChoice string
+
 	// ImpactGate controls blast-radius analysis on write operations:
 	//   "off" (default) - compute nothing
 	//   "advise"        - compute an impact summary before each logical write
@@ -89,6 +96,17 @@ type SafetyConfig struct {
 	//                      gates too
 	// Empty is treated as "high". Use --impact-threshold or SAP_IMPACT_THRESHOLD.
 	ImpactThreshold string
+}
+
+// IsUnrestricted reports whether the config imposes no restrictions at all:
+// writes and free SQL enabled, no op filters, no package allowlist.
+// Transport gating (EnableTransports etc.) is a separate opt-in and does not count.
+func (s *SafetyConfig) IsUnrestricted() bool {
+	return !s.ReadOnly &&
+		!s.BlockFreeSQL &&
+		s.AllowedOps == "" &&
+		s.DisallowedOps == "" &&
+		len(s.AllowedPackages) == 0
 }
 
 // Impact gate modes (SafetyConfig.ImpactGate).
@@ -155,17 +173,6 @@ func UnrestrictedSafetyConfig() SafetyConfig {
 		ImpactGate:      ImpactGateOff,
 		ImpactThreshold: ImpactThresholdHigh,
 	}
-}
-
-// IsUnrestricted reports whether the config imposes no restrictions at all:
-// writes and free SQL enabled, no op filters, no package allowlist.
-// Transport gating (EnableTransports etc.) is a separate opt-in and does not count.
-func (s *SafetyConfig) IsUnrestricted() bool {
-	return !s.ReadOnly &&
-		!s.BlockFreeSQL &&
-		s.AllowedOps == "" &&
-		s.DisallowedOps == "" &&
-		len(s.AllowedPackages) == 0
 }
 
 // DevelopmentSafetyConfig returns a config suitable for development (local packages only)
@@ -348,7 +355,12 @@ func (s *SafetyConfig) CheckTransport(transport, opName string, isWrite bool) er
 		return fmt.Errorf("transport operation '%s' is blocked: transports not enabled (use --enable-transports or SAP_ENABLE_TRANSPORTS=true)", opName)
 	}
 
-	// Check write permissions
+	// Check write permissions. --read-only covers transports too: creating,
+	// releasing, deleting, merging or moving a request changes the system as
+	// surely as an edit does.
+	if isWrite && s.ReadOnly {
+		return fmt.Errorf("transport write operation '%s' is blocked: read-only mode enabled", opName)
+	}
 	if isWrite && s.TransportReadOnly {
 		return fmt.Errorf("transport write operation '%s' is blocked: transport read-only mode enabled", opName)
 	}

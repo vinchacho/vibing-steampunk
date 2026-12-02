@@ -2,6 +2,37 @@
 
 **vsp** provides a complete ABAP development toolchain from the terminal. Single binary, 28+ commands, 50+ Lua scripting functions. No SAP GUI, no Eclipse, no IDE required.
 
+## Classic RFC (`vsp rfc`)
+
+Calls RFC-enabled function modules over the SAP gateway using the SDK-free
+[open-rfc-go](https://github.com/oisee/open-rfc-go) client — no NW RFC SDK, no cgo.
+
+| Command | Purpose |
+|---|---|
+| `vsp rfc info` | `RFC_SYSTEM_INFO` — sysid, release, host, database |
+| `vsp rfc ping` | `RFC_PING` connection test |
+| `vsp rfc search '<mask>'` | find RFC-enabled FMs (`--all` includes non-RFC, `--group`, `--top`) |
+| `vsp rfc describe <FM>` | the FM interface as an MCP-tool JSON Schema |
+| `vsp rfc call <FM> '<json>'` | call an FM (`--file`, `--stdin` also accepted) |
+| `vsp rfc read-table <TABLE>` | `RFC_READ_TABLE` (`--where`, `--fields`, `--top`) |
+
+**Destination.** Derived from the selected system: host from its ADT URL, system
+number from the URL port (`80NN`, `443NN`, `5NN00`), gateway port `3300 + sysnr`.
+Override per system in `.vsp.json` with `rfc_host`, `rfc_sysnr`, `rfc_port`, or per
+command with `--rfc-host`, `--sysnr`, `--port`.
+
+**Credentials.** `rfc_user`/`rfc_password` (or `VSP_<SYSTEM>_RFC_PASSWORD`), else
+`SAP_USER`/`SAP_PASSWORD`, else the system's ADT user and password. Use `--rfc-user`
+to override for one call.
+
+```bash
+vsp rfc info
+vsp rfc search 'BAPI_USER_*'
+vsp rfc describe BAPI_USER_GET_DETAIL
+vsp rfc call BAPI_USER_GET_DETAIL '{"USERNAME":"DEVELOPER"}'
+vsp rfc read-table T000 --fields MANDT,MTEXT --top 5
+```
+
 ## Quick Start
 
 ```bash
@@ -146,19 +177,9 @@ Oracle-verified: 100% match against TypeScript abaplint on 4 rules, 29 files.
 
 **Requirements:** `lint` works fully offline. `test`/`atc` need standard ADT.
 
-### Compile & Transpile
+### Parse
 
 ```bash
-# WASM → ABAP (fully offline)
-vsp compile wasm program.wasm                          # stdout
-vsp compile wasm program.wasm --class ZCL_MY_WASM      # custom class name
-vsp compile wasm program.wasm -o ./src/                # write to file
-vsp compile wasm program.wasm -o ./src/ --deploy '$TMP' # compile + deploy
-
-# TypeScript → ABAP (needs Node.js for TS parsing)
-vsp compile ts lexer.ts --prefix zcl_
-vsp compile ts lexer.ts -o ./src/ --deploy '$TMP'
-
 # Parse ABAP into structured statements (fully offline)
 vsp parse --file myclass.clas.abap --format summary    # statement type counts
 vsp parse --file source.abap --format json             # machine-readable
@@ -166,9 +187,9 @@ echo "DATA lv_x TYPE i. lv_x = 42." | vsp parse --stdin
 vsp parse CLAS ZCL_TEST --format json                  # fetch from SAP + parse
 ```
 
-**WASM compiler verified:** 3-way correctness proof on 12 functions (add, factorial, fibonacci, gcd, is_prime, abs, max, min, pow, sum_to, collatz, select) — Native WASM, Go compiler, and ABAP self-host on SAP all produce identical results.
+**Requirements:** `parse` is fully offline with `--file`/`--stdin`.
 
-**Requirements:** `compile wasm` and `parse` are fully offline. `compile ts` needs Node.js.
+The WASM/TypeScript/LLVM-to-ABAP transpilers (formerly `vsp compile`) moved to [ABAPiti](https://github.com/oisee/abapiti).
 
 ### Lua Scripting
 
@@ -304,8 +325,11 @@ vsp deploy zcl_test.clas.abap '$TMP'
 vsp deploy zreport.prog.abap '$TMP' --transport A4HK900001
 
 # Transport management
-vsp transport list
+vsp transport list                                  # modifiable + released (KWT/DR), source auto
 vsp transport list --user DEVELOPER
+vsp transport list --status D                       # modifiable only
+vsp transport list --source config                  # through the saved search configuration, as Eclipse
+vsp transport list --status R --released-from 20260101 --released-to 20261231
 vsp transport get A4HK900001
 
 # Install components to SAP
@@ -341,38 +365,54 @@ vsp copy backup.zip '$TMP'
 
 **Requirements:** Export needs ZADT_VSP WebSocket. Standard ADT for import via deploy.
 
+### Self Update
+
+```bash
+vsp update --check                     # compare the running version with the latest release
+vsp update                             # download, verify against checksums.txt, install
+vsp update --version v2.55.0 --force   # a specific tag, newer or not
+vsp update --repo owner/name           # look in a different repository for this one run
+vsp update --json                      # machine-readable report (repo, current, latest, asset, ...)
+```
+
+The release comes from the repository the running binary was built for
+(build-stamped at release time); `--repo owner/name` overrides it for one
+run. Resolution order: `--repo`, then the stamped repository, then
+`oisee/vibing-steampunk`. `GITHUB_TOKEN` or `GH_TOKEN` lifts the GitHub API
+rate limit but is not required.
+
+**Requirements:** No SAP system. HTTPS to `api.github.com` and `github.com`.
+
 ---
 
 ## Feature Requirements Matrix
 
-| Command | Standard ADT | ZADT_VSP | Node.js | Offline |
-|---------|:---:|:---:|:---:|:---:|
-| `source read/write/edit` | ✅ | — | — | — |
-| `context` (+ `--depth`) | ✅ | — | — | — |
-| `graph` (+ WBCROSSGT fallback) | ✅ | — | — | — |
-| `deps` | ✅ | — | — | — |
-| `search` | ✅ | — | — | — |
-| `query` | ✅ | — | — | — |
-| `grep` | ✅ | — | — | — |
-| `system info` | ✅ | — | — | — |
-| `test` | ✅ | — | — | — |
-| `atc` | ✅ | — | — | — |
-| `deploy` | ✅ | — | — | — |
-| `transport` | ✅ | — | — | — |
-| `lua` (REPL + scripts) | ✅ | — | — | — |
-| `workflow` (YAML) | ✅ | — | — | — |
-| `lint` | — | — | — | ✅ |
-| `parse` | — | — | — | ✅ |
-| `compile wasm` | — | — | — | ✅ |
-| `compile ts` | — | — | ✅ | — |
-| `execute` | ✅ | optional | — | — |
-| `export` | — | ✅ | — | — |
-| `install` | ✅ | — | — | — |
+| Command | Standard ADT | ZADT_VSP | Offline |
+|---------|:---:|:---:|:---:|
+| `source read/write/edit` | ✅ | — | — |
+| `context` (+ `--depth`) | ✅ | — | — |
+| `graph` (+ WBCROSSGT fallback) | ✅ | — | — |
+| `deps` | ✅ | — | — |
+| `search` | ✅ | — | — |
+| `query` | ✅ | — | — |
+| `grep` | ✅ | — | — |
+| `system info` | ✅ | — | — |
+| `test` | ✅ | — | — |
+| `atc` | ✅ | — | — |
+| `deploy` | ✅ | — | — |
+| `transport` | ✅ | — | — |
+| `lua` (REPL + scripts) | ✅ | — | — |
+| `workflow` (YAML) | ✅ | — | — |
+| `lint` | — | — | ✅ |
+| `parse` | — | — | ✅ |
+| `execute` | ✅ | optional | — |
+| `export` | — | ✅ | — |
+| `install` | ✅ | — | — |
+| `update` | — | — | ✅ |
 
 **Legend:**
 - **Standard ADT** — works with any SAP system that has ADT enabled (default since 7.50)
 - **ZADT_VSP** — enhanced features via `vsp install zadt-vsp` (WebSocket, RFC, Git export)
-- **Node.js** — required for TypeScript parsing only
 - **Offline** — no SAP connection needed at all
 
 ---
@@ -381,7 +421,7 @@ vsp copy backup.zip '$TMP'
 
 vsp is designed to work with what's available:
 
-1. **No SAP connection?** → `lint`, `parse`, `compile wasm` work fully offline
+1. **No SAP connection?** → `lint`, `parse` work fully offline
 2. **Standard ADT only?** → `source`, `search`, `query`, `grep`, `graph`, `deps`, `lua`, `workflow`, `test`, `atc`, `deploy` all work
 3. **ZADT_VSP installed?** → `export`, `execute` (via WebSocket), `debug` (via RFC) become available
 4. **Missing component?** → Clear error messages tell you what to install and how
@@ -442,8 +482,7 @@ find src/ -name "*.abap" -exec vsp lint --file {} \;
 # Export for backup
 vsp -s prod export '$ZPRODUCTION' -o "backup-$(date +%F).zip"
 
-# Compile WASM and deploy
-vsp compile wasm calculator.wasm -o ./build/
+# Deploy a generated class (e.g. from ABAPiti)
 vsp -s dev deploy ./build/zcl_wasm_calculator.clas.abap '$TMP'
 
 # Query and filter with Unix pipes

@@ -77,6 +77,11 @@ node_modules/
 
 # Transient files
 *.jsonl
+# …except recorded debugger conversations, which are test fixtures on purpose.
+# They are taken from a live system, so the recorder drops Set-Cookie and every
+# other header that carries a session or names a server before writing one, and
+# a test in pkg/saprfc re-checks the committed files on every run.
+!pkg/saprfc/testdata/cassettes/*.jsonl
 2026-*-last-login-*
 
 # Claude local context (session-specific, auto-discovered)
@@ -110,3 +115,9 @@ quickjs.zip
 .claude/worktrees/
 .agents/
 .worktrees/
+
+# Local scratch, never committed (see .private/README.md)
+.private/
+
+# response cache (VSP_CACHE)
+.vsp-cache/

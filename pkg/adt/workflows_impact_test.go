@@ -56,8 +56,8 @@ func callIndex(calls []recordedCall, match func(recordedCall) bool) int {
 	return -1
 }
 
-// countCalls returns how many recorded calls match the predicate.
-func countCalls(calls []recordedCall, match func(recordedCall) bool) int {
+// countRecordedCalls returns how many recorded calls match the predicate.
+func countRecordedCalls(calls []recordedCall, match func(recordedCall) bool) int {
 	n := 0
 	for _, call := range calls {
 		if match(call) {
@@ -128,7 +128,7 @@ func TestWriteSourceUpdateComputesImpactBeforeLockWhenAdvised(t *testing.T) {
 	if sqlIdx := callIndex(mock.calls, isImpactSQLCall); sqlIdx >= 0 && sqlIdx > lockIdx {
 		t.Fatalf("E071 lookup at call %d AFTER lock at call %d", sqlIdx, lockIdx)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 1 {
 		t.Fatalf("usageReferences requests = %d, want exactly 1 per logical write", n)
 	}
 }
@@ -240,10 +240,10 @@ func TestWriteSourceCreateUnderBlockCompletesDespiteFailingWhereUsed(t *testing.
 	if !result.Success || result.Mode != "created" {
 		t.Fatalf("create did not complete under block mode: %#v", result)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 0 {
 		t.Fatalf("usageReferences requests = %d, want 0 — create-fill must not compute impact", n)
 	}
-	if n := countCalls(mock.calls, isImpactSQLCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactSQLCall); n != 0 {
 		t.Fatalf("E071 RunQuery requests = %d, want 0 — create-fill must not compute impact", n)
 	}
 	if idx := callIndex(mock.calls, isPutCall); idx < 0 {
@@ -276,10 +276,10 @@ func TestCreateAndActivateProgramUnderBlockSkipsImpact(t *testing.T) {
 	if !result.Success {
 		t.Fatalf("create did not complete under block mode: %#v", result)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 0 {
 		t.Fatalf("usageReferences requests = %d, want 0 — create-fill must not compute impact", n)
 	}
-	if n := countCalls(mock.calls, isImpactSQLCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactSQLCall); n != 0 {
 		t.Fatalf("E071 RunQuery requests = %d, want 0 — create-fill must not compute impact", n)
 	}
 }
@@ -316,13 +316,13 @@ func TestCreateClassWithTestsUnderBlockSkipsImpact(t *testing.T) {
 	if !result.Success {
 		t.Fatalf("create did not complete under block mode: %#v", result)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 0 {
 		t.Fatalf("usageReferences requests = %d, want 0 — create-fill must not compute impact", n)
 	}
-	if n := countCalls(mock.calls, isImpactSQLCall); n != 0 {
+	if n := countRecordedCalls(mock.calls, isImpactSQLCall); n != 0 {
 		t.Fatalf("E071 RunQuery requests = %d, want 0 — create-fill must not compute impact", n)
 	}
-	if n := countCalls(mock.calls, isPutCall); n != 2 {
+	if n := countRecordedCalls(mock.calls, isPutCall); n != 2 {
 		t.Fatalf("PUT requests = %d, want 2 (main source + test include)", n)
 	}
 }
@@ -366,7 +366,7 @@ func TestEditSourceComputesImpactWhenAdvised(t *testing.T) {
 	if sqlIdx < 0 {
 		t.Fatal("no E071 RunQuery recorded — transport leg was skipped entirely")
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 1 {
 		t.Fatalf("usageReferences requests = %d, want exactly 1 per logical write", n)
 	}
 }
@@ -428,7 +428,7 @@ func TestWriteSourceUpsertResolvingToUpdateComputesImpact(t *testing.T) {
 	if result.Impact == nil {
 		t.Fatal("Impact = nil, want summary when upsert resolves to update under gate advise")
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 1 {
 		t.Fatalf("usageReferences requests = %d, want exactly 1 per logical write", n)
 	}
 }
@@ -543,7 +543,7 @@ func TestDeleteObjectWithResultComputesImpactWhenAdvised(t *testing.T) {
 	if lockIdx := callIndex(mock.calls, isLockCall); lockIdx >= 0 && usageIdx > lockIdx {
 		t.Fatalf("usageReferences at call %d AFTER lock at call %d", usageIdx, lockIdx)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 1 {
 		t.Fatalf("usageReferences requests = %d, want exactly 1 per logical delete", n)
 	}
 }
@@ -652,7 +652,7 @@ func TestRenameObjectComputesImpactWhenAdvised(t *testing.T) {
 	if sqlIdx := callIndex(mock.calls, isImpactSQLCall); sqlIdx >= 0 && sqlIdx > lockIdx {
 		t.Fatalf("E071 lookup at call %d AFTER first lock at call %d", sqlIdx, lockIdx)
 	}
-	if n := countCalls(mock.calls, isImpactRefsCall); n != 1 {
+	if n := countRecordedCalls(mock.calls, isImpactRefsCall); n != 1 {
 		t.Fatalf("usageReferences requests = %d, want exactly 1 per logical rename", n)
 	}
 }

@@ -5,22 +5,6 @@ import (
 	"fmt"
 )
 
-type mutationPackageCheckedKey struct{}
-
-// withMutationPackageChecked marks that an outer workflow already resolved
-// and checked the target package before acquiring a stateful lock. Inner
-// mutators still enforce operation and transport policy, but skip the redundant
-// package lookup that would otherwise insert a stateless SearchObject request
-// between LOCK and PUT/DELETE.
-func withMutationPackageChecked(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mutationPackageCheckedKey{}, true)
-}
-
-func mutationPackageAlreadyChecked(ctx context.Context) bool {
-	checked, _ := ctx.Value(mutationPackageCheckedKey{}).(bool)
-	return checked
-}
-
 type impactCreateFillKey struct{}
 
 // withImpactCreateFill marks the source-fill step of a just-created object —
@@ -34,6 +18,11 @@ type impactCreateFillKey struct{}
 // UpdateClassInclude, which skip impact computation when it is present.
 // Mirrors withMutationPackageChecked's shape.
 func withImpactCreateFill(ctx context.Context) context.Context {
+	// A nil context carries no request to exempt (some unit tests drive the
+	// create workflows' early-refusal paths with nil); WithValue would panic.
+	if ctx == nil {
+		return ctx
+	}
 	return context.WithValue(ctx, impactCreateFillKey{}, true)
 }
 
@@ -83,15 +72,6 @@ func withImpactComputed(ctx context.Context, s *ImpactSummary, op OperationType,
 func impactMarkerFromContext(ctx context.Context) *impactComputedMarker {
 	m, _ := ctx.Value(impactComputedKey{}).(*impactComputedMarker)
 	return m
-}
-
-// impactFromContext returns the stashed impact summary for result attachment,
-// or nil when the outer workflow did not compute one.
-func impactFromContext(ctx context.Context) *ImpactSummary {
-	if m := impactMarkerFromContext(ctx); m != nil {
-		return m.summary
-	}
-	return nil
 }
 
 // MutationSurface identifies the object surface a mutation targets. Different
@@ -145,6 +125,13 @@ type MutationContext struct {
 
 	// Surface selects the package-resolution strategy. Defaults to SurfaceADT.
 	Surface MutationSurface
+
+	// LockHandle is the lock handle the caller supplied for this write, if
+	// any. With a handle, the gate runs after the caller's LOCK, so the
+	// package lookup is sent stateful and joins that lock's context rather
+	// than relying on stateless-request isolation to leave it alone. Without
+	// one, the lookup stays stateless, whatever other lock records exist.
+	LockHandle string
 }
 
 // checkMutation runs all policy checks for a mutation operation in a single
@@ -167,9 +154,29 @@ func (c *Client) checkMutation(ctx context.Context, m MutationContext) error {
 		return err
 	}
 
-	// 2. Package ownership check. Outer workflows may mark only this networked
-	// portion as complete; operation and transport checks are never bypassed.
-	if !mutationPackageAlreadyChecked(ctx) {
+	// 2. Package ownership check.
+	//
+	// This is the only step that makes a network request. Sent stateless
+	// inside a lock window, it can retire the ADT session the lock handle is
+	// bound to, and the write that follows returns 423
+	// ExceptionResourceInvalidLockHandle (issue #91). Two things prevent that:
+	//   - when the write carries the caller's lock handle (m.LockHandle), the
+	//     lookup is sent in the lock's stateful session instead (#292);
+	//   - an outer workflow that already resolved and approved *this* object's
+	//     package marks the context so the lookup is not repeated under the lock.
+	//
+	// The skip is deliberately narrow:
+	//   - it never applies when the caller supplied an explicit Package —
+	//     checkPackageSafety is free and stays;
+	//   - it never applies off the ADT surface, so the SurfaceUI5 fail-closed
+	//     cannot be marked away;
+	//   - it covers step 2 only. Steps 1 and 3 issue no request, so skipping
+	//     them would buy nothing and cost --read-only / --disallowed-ops /
+	//     --allow-transportable-edits enforcement on the inner mutator.
+	skipPackageLookup := m.Surface == SurfaceADT &&
+		m.Package == "" &&
+		mutationPackageAlreadyChecked(ctx, m.ObjectURL)
+	if !skipPackageLookup {
 		if err := c.checkMutationPackage(ctx, m); err != nil {
 			return err
 		}
@@ -266,7 +273,7 @@ func (c *Client) checkMutationPackage(ctx context.Context, m MutationContext) er
 
 	switch m.Surface {
 	case SurfaceADT:
-		return c.checkObjectPackageSafety(ctx, m.ObjectURL)
+		return c.checkObjectPackageSafety(ctx, m.ObjectURL, m.LockHandle != "")
 
 	case SurfaceUI5:
 		// UI5 app→package resolution is not yet implemented. Fail closed

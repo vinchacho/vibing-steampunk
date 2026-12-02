@@ -1,13 +1,10 @@
 # vsp Tool Reference
 
-Complete documentation for all 157 MCP tools available in vsp.
+Complete documentation for all 96 MCP tools available in vsp.
 
 **Mode Legend:**
-- **Focused** - Available in focused mode (103 whitelisted tools, plus the 3 always-on tools below)
-- **Expert** - Only available in expert mode (157 tools total: 154 mode-gated + 3 always-on)
-- **Always** - Registered in both focused and expert mode (`GetConnectionInfo`, `GetFeatures`, `GetAbapHelp`)
-
-> **Default mode is `hyperfocused`**: a single universal `SAP` tool that routes to all operations below. Use `--mode focused` or `--mode expert` to expose the individual tools documented here.
+- **Focused** - Available in focused mode (48 tools, default)
+- **Expert** - Only available in expert mode (96 tools total)
 
 ---
 
@@ -24,11 +21,15 @@ These tools replace 11 granular read/write operations with intelligent parameter
 
 **RAP Support (NEW):** WriteSource now supports creating and updating CDS views (DDLS), behavior definitions (BDEF), and service definitions (SRVD).
 
-**Impact-gated writes:** with `--impact-gate advise|block`, write results carry an `impact` blast-radius block (callers, packages, recent transports, risk tier, advice). In `block` mode a high-impact write is refused with an `impact-confirm-...` token; the 13 gated write tools — `WriteSource`, `EditSource`, `UpdateSource`, `DeleteObject`, `RenameObject`, `UpdateClassInclude`, `WriteProgram`, `WriteClass`, `DeployFromFile`, `ImportFromFile`, `DeployZip`, `InstallZADTVSP`, `InstallDummyTest` — accept an optional `confirm` parameter to retry the identical call with that token. The hyperfocused SAP tool forwards `params.confirm` for the same actions.
+**Impact-gated writes:** with `--impact-gate advise|block`, write results carry an `impact` blast-radius block (callers, packages, recent transports, risk tier, advice). In `block` mode a high-impact write is refused with an `impact-confirm-...` token; the 12 gated write tools — `WriteSource`, `EditSource`, `UpdateSource`, `DeleteObject`, `RenameObject`, `UpdateClassInclude`, `WriteProgram`, `WriteClass`, `DeployFromFile`, `ImportFromFile`, `DeployZip`, `InstallZADTVSP` — accept an optional `confirm` parameter to retry the identical call with that token. The hyperfocused SAP tool forwards `params.confirm` for the same actions.
+
+**Guarded updates:** Call `GetSource(include_hash=true)` to receive `{source, sourceHash}`. Supply that hash as `expected_source_hash` to `WriteSource`, `EditSource`, `ImportFromFile`, or `DeployFromFile`; VSP checks it again after acquiring the write lock and rejects `SOURCE_DRIFT` rather than overwriting another editor's work. Guarded successes include the requested target and verified read-back hashes.
+
+**Summary reads:** `GetSource(summary=true)` returns `{objectType, name, uri, lines, bytes, sha256, sourceHash}` instead of the source, from the same single read. `sha256` is the lower-case hex SHA-256 of the exact text a read returns (not normalised). `GetSource(if_none_match="<sha256>")` answers `unchanged: source sha256 ...` while the source still has that digest, and the normal read otherwise; it compares the object's own source only, never the dependency context. `sourceHash` is omitted (with `sourceHashNote`) where WriteSource refuses it, such as a method-level read; `uri` is the source that served the text, with `requested` when that differs. Both `summary` and `if_none_match` bypass the response cache (`VSP_CACHE`), so "unchanged" is about the source as it is now. `GetSource(include_hash=true)` carries the same `sha256` next to the source.
 
 ---
 
-## Search & Grep Tools (5 tools)
+## Search & Grep Tools (4 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
@@ -47,7 +48,7 @@ These tools replace 11 granular read/write operations with intelligent parameter
 
 ---
 
-## Read Operations (18 tools)
+## Read Operations (15 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
@@ -64,50 +65,39 @@ These tools replace 11 granular read/write operations with intelligent parameter
 | `GetTransaction` | Get transaction details | Expert |
 | `GetTypeInfo` | Get data type information | Expert |
 | `GetCDSDependencies` | Get CDS view dependency tree | Focused |
-| `GetCDSImpactAnalysis` | Get CDS view reverse dependencies (where-used / downstream consumers) | Focused |
-| `GetCDSElementInfo` | Get metadata for all elements (fields) of a CDS view: names, types, annotations | Focused |
-| `GetMessages` | Get all messages from an ABAP message class (SE91) | Focused |
-| `GetAPIReleaseState` | Check API release state for S/4HANA Clean Core / ABAP Cloud compatibility | Focused |
 | `RunQuery` | Execute freestyle SQL query | Focused |
 
 ---
 
-## System Information (5 tools)
+## System Information (2 tools) - NEW
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `GetSystemInfo` | Get SAP system information (SID, release, kernel, database) | Focused |
 | `GetInstalledComponents` | List installed software components with versions | Focused |
-| `GetConnectionInfo` | Get current MCP connection info: user, URL, client | Always |
-| `GetFeatures` | Probe SAP system for available optional capabilities (abapGit, RAP/OData, AMDP, UI5/BSP, CTS) | Always |
-| `GetAbapHelp` | Get ABAP keyword documentation (SAP Help Portal URL; real docs when ZADT_VSP is installed) | Always |
 
 ---
 
-## Code Analysis (10 tools)
+## Code Analysis (7 tools) - NEW
 
 | Tool | Description | Mode |
 |------|-------------|------|
-| `GetCallGraph` | Get call hierarchy (callers/callees) for methods/functions | Focused |
+| `GetCallGraph` | Who uses this object and what it uses, one hop, from the where-used list and the cross-reference tables | Focused |
 | `GetObjectStructure` | Get object explorer tree structure | Focused |
-| `GetCallersOf` | Get who calls this object (static call graph - up traversal) | Focused |
-| `GetCalleesOf` | Get what this object calls (static call graph - down traversal) | Focused |
-| `AnalyzeCallGraph` | Get statistics about call graph (nodes, edges, depth, types) | Focused |
-| `CompareCallGraphs` | Compare static vs actual execution for test coverage analysis | Focused |
-| `TraceExecution` | **COMPOSITE RCA TOOL**: Static graph + trace + comparison for root cause analysis | Focused |
-| `CheckBoundaries` | Analyze package boundary violations (same-package, SAP-standard, whitelisted, cross-package Z* deps, dynamic calls) | Focused |
-| `GraphStats` | Extract dependency statistics from ABAP source using the embedded parser (works offline) | Expert |
-| `GetContext` | Analyze source dependencies and return compressed public API contracts of referenced objects | Focused |
+| `GetCallersOf` | Who references this object, from the where-used list behind SE84 | Expert |
+| `GetCalleesOf` | What this object's code reaches, from the CROSS and WBCROSSGT tables (references recorded at activation, not observed calls; needs free SQL) | Expert |
+| `AnalyzeCallGraph` | Counts over one object's references: how many, of what kind, in which direction | Expert |
+| `CompareCallGraphs` | Compare static vs actual execution for test coverage analysis | Expert |
+| `TraceExecution` | **COMPOSITE RCA TOOL**: Static graph + trace + comparison for root cause analysis | Expert |
 
 ---
 
-## Development Tools (11 tools)
+## Development Tools (10 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `SyntaxCheck` | Check source code for syntax errors | Focused |
-| `Activate` | Activate an ABAP object | Focused |
-| `ActivateMultiple` | Batch activate specific objects in one request (dependency-aware, like Eclipse) | Focused |
+| `Activate` | Activate an ABAP object | Expert |
 | `ActivatePackage` | Batch activate all inactive objects in package | Focused |
 | `RunUnitTests` | Execute ABAP Unit tests | Focused |
 | `RunATCCheck` | Run ATC code quality checks | Focused |
@@ -141,7 +131,7 @@ These tools replace 11 granular read/write operations with intelligent parameter
 
 ---
 
-## CRUD Operations (7 tools)
+## CRUD Operations (5 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
@@ -150,8 +140,6 @@ These tools replace 11 granular read/write operations with intelligent parameter
 | `CreateObject` | Create new object (program, class, interface, include, function group, function module, package, **DDLS, BDEF, SRVD, SRVB**) | Expert |
 | `UpdateSource` | Write source code | Expert |
 | `DeleteObject` | Delete an object | Expert |
-| `MoveObject` | Move an object to a different package (via ZADT_VSP WebSocket, TR_TADIR_INTERFACE) | Focused |
-| `RecoverFailedCreate` | Recover a zombie object left behind by a failed CreateObject (probe + compensating cleanup) | Expert |
 
 **RAP Object Creation (NEW):** CreateObject now supports:
 - `DDLS/DF` - CDS DDL Source (view definitions)
@@ -174,14 +162,13 @@ These tools replace 11 granular read/write operations with intelligent parameter
 
 ---
 
-## Class Include Operations (4 tools)
+## Class Include Operations (3 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `GetClassInclude` | Get class include (definitions, implementations, macros, testclasses) | Expert |
 | `CreateTestInclude` | Create test classes include | Expert |
 | `UpdateClassInclude` | Update class include source | Expert |
-| `GetClassComponents` | Get class structure: methods, attributes, events with visibility and properties | Expert |
 
 ---
 
@@ -199,7 +186,7 @@ Composite operations that combine multiple ADT API calls:
 
 ---
 
-## File-Based Deployment Tools (6 tools)
+## File-Based Deployment Tools (5 tools)
 
 Solves token limit problem for large files:
 
@@ -210,17 +197,19 @@ Solves token limit problem for large files:
 | `DeployFromFile` | Legacy name for ImportFromFile | Expert |
 | `SaveToFile` | Legacy name for ExportToFile | Expert |
 | `RenameObject` | Rename object by creating copy | Expert |
-| `DeployZip` | Deploy objects from an abapGit-format ZIP to a SAP package via ADT | Focused |
 
-**Supported Extensions:**
-- `.clas.abap` - Classes
-- `.prog.abap` - Programs
+**Supported Extensions** (matched without regard to case):
+- `.clas.abap` - Classes (plus `.clas.testclasses.abap`, `.clas.locals_def.abap`, `.clas.locals_imp.abap`, `.clas.macros.abap`)
+- `.prog.abap` - Programs. When the `.prog.xml` abapGit writes beside it says `<SUBC>I</SUBC>`, it is the include named for the file (abapGit keeps includes this way); otherwise it must open with `REPORT`/`PROGRAM` naming the file's program.
+- `.incl.abap` - Includes (ExportToFile writes includes with this suffix)
 - `.intf.abap` - Interfaces
 - `.fugr.abap` - Function Groups
-- `.func.abap` - Function Modules
+- `{group}.fugr.{module}.abap` - Function Modules, abapGit's name (ExportToFile writes this when the group is known). `{group}.fugr.{module}.func.abap` and `{module}.func.abap` are still read; without the group in the name, a module cannot be deployed.
 - `.ddls.asddls` - CDS DDL Sources (ABAPGit format)
 - `.bdef.asbdef` - Behavior Definitions (ABAPGit format)
 - `.srvd.srvdsrv` - Service Definitions (ABAPGit format)
+- A typed file's object is always the one in its file name (`#` stands for `/`), never the one in its content. A file whose main statement names another object is refused rather than deployed under either name: `zrep_top.prog.abap` holding `PROGRAM zrep.` does not overwrite `ZREP`. In a `.clas.abap`/`.intf.abap`, `DEFERRED`, `LOAD` and local (non-`PUBLIC`) declarations before the global one are passed over.
+- Plain `{name}.abap` - typed from its first statement, only when that statement names `{name}` itself (`REPORT zfoo.` in `zfoo.abap`). A class or interface must be declared `PUBLIC`. A file with no such statement is read as include `{name}`, which is how older exports wrote includes. Anything else, such as a TOP include that opens with its main program's `PROGRAM` statement, is refused with a message saying how to rename it.
 
 ---
 
@@ -231,25 +220,22 @@ Solves token limit problem for large files:
 | `FindDefinition` | Navigate to symbol definition | Focused |
 | `FindReferences` | Find all references to symbol | Focused |
 | `CodeCompletion` | Get code completion suggestions | Expert |
-| `PrettyPrint` | Format ABAP source code | Focused |
+| `PrettyPrint` | Format ABAP source code | Expert |
 | `GetPrettyPrinterSettings` | Get formatter settings | Expert |
 | `SetPrettyPrinterSettings` | Update formatter settings | Expert |
 | `GetTypeHierarchy` | Get type hierarchy (supertypes/subtypes) | Expert |
 
 ---
 
-## Transport Tools (8 tools)
+## Transport Tools (3 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `CreateTransport` | Create transport request | Expert |
 | `GetTransportInfo` | Get transport details | Expert |
 | `ReleaseTransport` | Release transport | Expert |
-| `GetUserTransports` | List user's transports | Expert |
-| `GetInactiveObjects` | List inactive objects | Focused |
-| `ListTransports` | List modifiable transport requests for a user (requires transport flags) | Focused |
-| `GetTransport` | Get detailed transport information including objects and tasks | Focused |
-| `DeleteTransport` | Delete a modifiable transport request | Expert |
+| `GetUserTransports` | List a user's transports: workbench/customizing, modifiable/released, grouped by target and CTS project. Parameters `request_type` (KWT), `request_status` (DR), `released_from`/`released_to`, `targets`, `source` (auto/params/config/sql), `config_uri` | Expert |
+| `GetInactiveObjects` | List inactive objects | Expert |
 
 ---
 
@@ -274,13 +260,27 @@ See [ExecuteABAP Implementation Report](reports/2025-12-05-004-execute-abap-impl
 
 | Tool | Description | Mode |
 |------|-------------|------|
-| `ListDumps` | List runtime errors with filters (user, exception type, program, date range) | Focused |
-| `GetDump` | Get full details of a specific dump including stack trace | Focused |
+| `ListDumps` | List runtime errors with filters (error type, program, user, date range) | Focused |
+| `GetDump` | One dump in detail: header, termination point, application component, call stack | Focused |
 
 **Use Cases:**
 - Monitor system health by checking recent dumps
 - Debug production issues by examining dump details
-- Track error patterns by exception type
+- Track error patterns by error type
+
+**The rest of the post-mortem lives on the universal tool** (hyperfocused mode),
+because it is a set of questions about a dump rather than more tools:
+
+```
+SAP(action="analyze", params={"type": "group_dumps"})       what keeps failing, not what failed once
+SAP(action="analyze", params={"type": "explain_dump"})      the stack, plus the application log ranked by argument
+SAP(action="analyze", params={"type": "similar_dumps"})     is this new, and how often
+SAP(action="analyze", params={"type": "dump_impact"})       who else reaches the code that failed
+SAP(action="analyze", params={"type": "application_log"})   SLG1 headers by program, user, log object; messages=true decodes BALDAT
+SAP(action="analyze", params={"type": "cluster_read"})      any cluster table (BALDAT, INDX, STXL) decoded: objects, typed fields, rows
+```
+
+The same ground the CLI covers with `vsp dumps`, `vsp applog` and `vsp cluster`.
 
 ---
 
@@ -304,57 +304,6 @@ See [ExecuteABAP Implementation Report](reports/2025-12-05-004-execute-abap-impl
 |------|-------------|------|
 | `GetSQLTraceState` | Check if SQL trace is currently active | Focused |
 | `ListSQLTraces` | List SQL trace files | Focused |
-
----
-
-## ABAP Debugger Tools (10 tools)
-
-Session-based debugging via WebSocket connection to ZADT_VSP. **Requires ZADT_VSP installed on the SAP system.** Can be disabled with `--disabled-groups D`.
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `SetBreakpoint` | Set a breakpoint: 'line' (specific location), 'statement' (ABAP keyword), or 'exception' (exception class) | Focused |
-| `GetBreakpoints` | Get all breakpoints registered in the current debug session | Focused |
-| `DeleteBreakpoint` | Delete a breakpoint by ID | Focused |
-| `DebuggerListen` | Start a debug listener that waits (blocking, long-poll) for a debuggee to hit a breakpoint | Focused |
-| `DebuggerAttach` | Attach to a debuggee that has hit a breakpoint (use debuggee_id from DebuggerListen) | Focused |
-| `DebuggerDetach` | Detach from the current debug session and release the debuggee | Focused |
-| `DebuggerStep` | Perform a step operation in the debugger | Focused |
-| `DebuggerGetStack` | Get the current call stack during a debug session | Focused |
-| `DebuggerGetVariables` | Get variable values during a debug session ('@ROOT' for top-level variables) | Focused |
-| `CallRFC` | Call a function module via WebSocket — useful for triggering code execution to hit breakpoints | Focused |
-
----
-
-## AMDP / HANA Debugger Tools (7 tools) - Experimental
-
-Debug AMDP (HANA SQLScript) procedures. **Experimental** — can be disabled with `--disabled-groups H`.
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `AMDPDebuggerStart` | Start an AMDP debug session with a persistent background session manager | Focused |
-| `AMDPDebuggerResume` | Get current AMDP debug session status | Focused |
-| `AMDPDebuggerStop` | Stop the AMDP debug session and clean up the server-side session | Focused |
-| `AMDPDebuggerStep` | Perform a step operation in the AMDP debugger | Focused |
-| `AMDPGetVariables` | Get variable values during AMDP debugging (scalar, table, and array types) | Focused |
-| `AMDPSetBreakpoint` | Set a breakpoint in AMDP (SQLScript) code by procedure name and line | Focused |
-| `AMDPGetBreakpoints` | Get all breakpoints registered in the current AMDP debug session | Focused |
-
----
-
-## UI5 / BSP Management Tools (7 tools)
-
-Manage UI5/Fiori BSP applications. Can be disabled with `--disabled-groups 5` (or `U`).
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `UI5ListApps` | List UI5/Fiori BSP applications (supports wildcard query) | Focused |
-| `UI5GetApp` | Get details of a UI5/Fiori BSP application including file structure | Focused |
-| `UI5GetFileContent` | Get content of a specific file within a BSP application | Focused |
-| `UI5UploadFile` | Upload a file to a BSP application | Expert |
-| `UI5DeleteFile` | Delete a file from a BSP application | Expert |
-| `UI5CreateApp` | Create a new UI5/Fiori BSP application | Expert |
-| `UI5DeleteApp` | Delete a UI5/Fiori BSP application | Expert |
 
 ---
 
@@ -390,45 +339,22 @@ src/
 
 ---
 
-## gCTS Tools (10 tools)
-
-Git-enabled CTS repository management (S/4HANA systems with gCTS configured).
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `GctsListRepositories` | List all gCTS repositories (ID, name, URL, branch, status, role) | Focused |
-| `GctsGetRepository` | Get details of a specific gCTS repository including configuration | Focused |
-| `GctsCreateRepository` | Create a new gCTS repository | Expert |
-| `GctsDeleteRepository` | Delete a gCTS repository | Expert |
-| `GctsCloneRepository` | Clone a gCTS repository on the SAP system | Expert |
-| `GctsPull` | Pull changes into a gCTS repository, optionally to a specific commit | Expert |
-| `GctsCommit` | Create a commit in a gCTS repository | Expert |
-| `GctsListBranches` | List branches in a gCTS repository | Focused |
-| `GctsSwitchBranch` | Switch the active branch of a gCTS repository | Expert |
-| `GctsGetHistory` | Get commit history of a gCTS repository | Focused |
-
----
-
-## Install/Setup Tools (4 tools)
+## Install/Setup Tools - NEW v2.17.0
 
 Deploy VSP components and dependencies to SAP systems via ADT.
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `InstallZADTVSP` | Deploy ZADT_VSP WebSocket handler (6 ABAP objects) | Focused |
-| `InstallAbapGit` | Deploy abapGit from embedded ZIP (standalone or dev edition) | Focused |
 | `ListDependencies` | List available dependencies for installation | Focused |
-| `InstallDummyTest` | Create a simple interface + class to verify the Install* workflow end-to-end | Focused |
 
 **InstallZADTVSP Parameters:**
 - `package` - Target package name (default: `$ZADT_VSP`)
 - `skip_git_service` - Skip Git service if no abapGit (default: auto-detected)
 - `check_only` - Only check prerequisites, don't deploy
 
-**InstallAbapGit Parameters:**
-- `edition` - `standalone` (single program) or `dev` (full packages)
-- `package` - Target package (default: `$ABAPGIT` or `$ZGIT_DEV`)
-- `check_only` - Only show deployment plan
+**abapGit:** install is CLI-only (standalone edition) for now: `vsp install abapgit --edition standalone`.
+The MCP install tool is being rebuilt (#277); the developer edition is not installable yet.
 
 **Architecture:**
 ```
@@ -439,8 +365,8 @@ embedded/
 │   └── embed.go
 │
 └── deps/           # Dependencies (abapGit ZIP format)
-    ├── abapgit-standalone.zip  # Placeholder
-    ├── abapgit-dev.zip         # Placeholder
+    ├── abapgit-standalone.zip  # Embedded standalone ZABAPGIT
+    ├── abapgit-full.zip        # Empty placeholder (#277)
     └── embed.go                # Unzip + deploy logic
 ```
 
@@ -476,48 +402,14 @@ Execute ABAP reports with parameters and capture ALV output. Includes async patt
 
 ---
 
-## Version History Tools (3 tools)
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `GetRevisions` | List version history of an object (versions, dates, authors, transports) | Focused |
-| `GetRevisionSource` | Get source code of a specific version of an object | Focused |
-| `CompareVersions` | Compare two versions of an object with unified diff ('current' for active version) | Focused |
-
----
-
-## Testing & Quality Tools (3 tools)
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `GetCodeCoverage` | Run ABAP Unit tests with coverage enabled: line-level statement, branch, and procedure coverage | Focused |
-| `GetCheckRunResults` | Get detailed results for a check run (messages, line numbers, severity, summary) | Focused |
-| `AnalyzeABAPCode` | Static analysis of ABAP source for quality, performance, security, and robustness issues | Focused |
-
----
-
-## Internationalization Tools (7 tools)
-
-| Tool | Description | Mode |
-|------|-------------|------|
-| `GetObjectTextsInLanguage` | Get object source/content in a specific language (overrides session language per request) | Focused |
-| `GetDataElementLabels` | Get data element labels (short/medium/long/heading) in a specific language | Focused |
-| `GetMessageClassTexts` | Get all messages of a message class in a specific language | Focused |
-| `WriteMessageClassTexts` | Update message class texts in a specific language (requires lock handle) | Expert |
-| `WriteDataElementLabels` | Update data element labels in a specific language (requires lock handle) | Expert |
-| `GetTextPool` | Get the text pool (text elements/symbols) of a program in a specific language | Focused |
-| `CompareLanguages` | Compare object text content in two languages to find missing/outdated translations | Focused |
-
----
-
 ## Tool Count Summary
 
 | Mode | Tools | Description |
 |------|-------|-------------|
-| **Hyperfocused** (default) | 1 | Single universal `SAP` tool routing to all operations |
-| **Focused** | 106 | 103 whitelisted tools + 3 always-on system tools |
-| **Expert** | 157 | All tools: 154 mode-gated + 3 always-on |
+| **Focused** | 54 | Essential tools for AI-assisted development |
+| **Expert** | 99 | All tools including low-level operations and RAP creation |
 
-**Token Savings:**
-- Hyperfocused mode: one tool definition instead of 157
-- Focused mode: essential tools only — 106 choices instead of 157
+**Token Savings with Focused Mode:**
+- Tool definitions: 50% reduction (~5,000 → ~2,500 tokens)
+- Typical workflow: 60% reduction
+- Decision clarity: 48 choices instead of 96
