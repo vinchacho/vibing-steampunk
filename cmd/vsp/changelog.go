@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/vinchacho/vibing-steampunk/pkg/adt"
 	"github.com/vinchacho/vibing-steampunk/pkg/graph"
-	"github.com/spf13/cobra"
 )
 
 var changelogCmd = &cobra.Command{

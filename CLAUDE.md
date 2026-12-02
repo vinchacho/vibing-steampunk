@@ -2,7 +2,7 @@
 
 **vsp** — Go-native MCP server and CLI for SAP ABAP Development Tools (ADT).
 
-> **Doc intent:** CLAUDE.md = dev context. README.md = user onboarding. reports/ = research/history. contexts/ = session handoff.
+> **Doc intent:** CLAUDE.md = dev context. README.md = user onboarding. [`docs/dev-notes.md`](docs/dev-notes.md) = background and history by area (upstream). reports/ = research/history. contexts/ = session handoff. agenda/ = upstream's open/decided board (`agenda/AGENDA.md`).
 
 ---
 
@@ -10,69 +10,66 @@
 
 | Metric | Value |
 |--------|-------|
-| **Latest version** | v2.39.0 (upstream sync baseline; fork unreleased — no tags published on the fork) |
-| **Modes** | `hyperfocused` (1 universal tool, **default**) · `focused` (103 whitelisted tools) · `expert` (157 registered tools: 154 gated + 3 always-on; runtime count varies with feature detection and `--disabled-groups`) |
-| **Tests** | 836 `func Test` functions across 17 packages (incl. 50 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-08-16 |
-| **Platforms** | 9 (cross-compiled via Makefile) |
-| **Reports** | 196 in `reports/` (185 dated `YYYY-MM-DD-NNN-title.md` + 11 reference) |
-| **Sync** | 0 commits behind upstream `oisee/vibing-steampunk` (last merge `b884ea7`, 2026-07-11) |
+| **Latest version** | v2.62.1 (upstream sync baseline, merged 2026-12-02; fork unreleased — no tags published on the fork) |
+| **Modes** | `hyperfocused` (1 universal tool, **default**) · `focused` (98 tools) · `expert` (148 tools); pinned in `internal/mcp/tools_parity_test.go` and enforced against the docs by `docs_parity_test.go` |
+| **Tests** | 2,340 `func Test` functions across 26 packages (incl. 57 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-12-02 |
+| **Platforms** | 6 release targets (`make build-all-all`; `build-all` builds 3) |
+| **Reports** | 193 in `reports/` (182 dated `YYYY-MM-DD-NNN-title.md` + 11 reference) |
+| **Sync** | 0 commits behind upstream `oisee/vibing-steampunk` (merged `c10a25c` / v2.62.1 on 2026-12-02) |
 
 > Counts are code-derived (see "Reconciling counts" below). If a number here disagrees with the code, the code wins — re-measure, don't copy forward.
 
 ## Current Priorities
 
-Roadmap and rationale: [reports/2026-07-11-001-improvement-plan-and-landscape.md](reports/2026-07-11-001-improvement-plan-and-landscape.md). Upstream's own triage: [reports/2026-06-15-001-issue-pr-triage-and-roadmap.md](reports/2026-06-15-001-issue-pr-triage-and-roadmap.md).
+Roadmap and rationale: [reports/2026-07-11-001-improvement-plan-and-landscape.md](reports/2026-07-11-001-improvement-plan-and-landscape.md). Upstream's own board: `agenda/AGENDA.md`.
 
-### 1. Quality foundation
-- Routing tests for `internal/mcp/handlers_universal.go` (partial coverage: `handlers_source_test.go` covers WriteSource validation and the impact-confirm round-trip incl. the universal `edit` route; broader universal routing is still thin)
-- Safe-by-default decision: `internal/mcp/server.go` defaults to `adt.UnrestrictedSafetyConfig()`; unused safe default at `pkg/adt/safety.go` (stderr warning ships now; flipping is a breaking change)
-- ~~Cherry-pick candidates #125/#120/#126~~ superseded: upstream PR #156 (safety/session audit) and #150 (ActivateMultiple) cherry-picked 2026-08-15 — see [reports/2026-08-15-001-sap-mcp-skills-landscape-and-roadmap.md](reports/2026-08-15-001-sap-mcp-skills-landscape-and-roadmap.md); re-triage #108/#145/#152, pick up #148/#153/#154
+### 1. Re-port impact-gated writes onto the v2.62 structure
+The fork-only impact gate (`pkg/adt/impact*.go`, `--impact-gate`, confirm tokens) was set aside during the v2.62.1 sync: upstream split `crud.go` into per-domain files and moved tool registration into `tools_<domain>.go`. Restore it from `main@dca8c4d` and rewire. Design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md)
 
-### 2. Graph Engine (`pkg/graph/`) — In Progress
-- Done: core types, parser dep extraction, boundary analyzer, SQL/transport/config builders (`builder_sql.go`, `builder_transport.go`, `builder_config.go` — all tested), queries (slim/health/rename/impact/api-surface/transport_boundaries)
-- Pending: `builder_adt.go` (ADT adapters), unify `cmd/vsp/cli_deps.go` classifier + `pkg/ctxcomp/analyzer.go` into `pkg/graph`
-- Design: [002](reports/2026-04-05-002-graph-engine-design.md), [003](reports/2026-04-05-003-graph-engine-alignment-for-claude.md)
+### 2. Quality foundation
+- Safe-by-default decision: `internal/mcp/server.go` still defaults to `adt.UnrestrictedSafetyConfig()` (the fork's stderr warning ships; flipping is a breaking change)
+- Upstream now covers universal routing (`route_eleven_test.go`, `sweep_test.go`, `readonly_classes_test.go`); re-assess which fork-specific routing tests are still missing
 
-### 3. GUI Debugger (Issue #2) — Strategic
-Plan: MCP debug sessions → DAP → Web UI. ADT REST API mapped from `CL_TPDA_ADT_RES_APP`. Design: [001](reports/2026-04-05-001-gui-debugger-design.md)
+### 3. Graph Engine (`pkg/graph/`)
+Upstream advanced it (`pkg/graph/adtsource/`, D010INC load graph, cross-reference sections). Re-check the old pending list (`builder_adt.go`; unifying `cmd/vsp/cli_deps.go` and `pkg/ctxcomp/analyzer.go`) against current code before planning. Design: [002](reports/2026-04-05-002-graph-engine-design.md), [003](reports/2026-04-05-003-graph-engine-alignment-for-claude.md)
+
+### 4. GUI Debugger (Issue #2)
+Delivered upstream: debugger over plain ADT (v2.42, no Z code), a local debugger UI (v2.55), and `vsp dap` for DAP editors (v2.60). Evaluate it; don't rebuild it.
 
 ---
 
 ## Build & Test
 
 ```bash
-# Build
-go build -o vsp ./cmd/vsp
+go build -o vsp ./cmd/vsp               # Build
+go test ./...                            # Unit tests
+make build-all-all                       # Release build, all 6 platforms (build-all builds only 3)
 
-# Run unit tests
-go test ./...
-
-# Run integration tests (requires SAP system)
+# Integration tests (needs a SAP system or the OSD emulator)
 SAP_URL=http://host:port SAP_USER=user SAP_PASSWORD=pass SAP_CLIENT=001 \
   go test -tags=integration -v ./pkg/adt/
-
-# Cross-compile (via Makefile)
-make build              # Current platform → build/vsp
-make build-all          # 3 common platforms (linux-amd64, darwin-arm64, windows-amd64)
-make build-all-all      # All 9 platforms
 ```
 
-CI: `.github/workflows/ci.yml` runs build + vet + test on every push/PR. `release.yml` is manual dispatch; `sync-upstream.yml` is the daily upstream check.
+Key flags: `--mode focused|expert|hyperfocused`, `--read-only`, `--allowed-packages "Z*"`, `--block-free-sql`, `--disabled-groups 5THD`, `--expect SID.CLIENT/USER`
 
-Key flags: `--mode focused|expert|hyperfocused`, `--read-only`, `--allowed-packages "Z*"`, `--disabled-groups 5THD`
+**CI (inherited from upstream):**
+- **Blocking:** build, vet, tests (`-race`, shuffled), the correctness lint on new code (`.github/ci/lint.sh gate`), and the leak scan.
+- **Advisory:** full lint, complexity and token drift (`make metrics`), fuzz, and an integration run against the OSD SAP emulator (`.github/workflows/osd-integration.yml`).
+- **Hooks:** opt-in, enabled with `git config core.hooksPath .githooks`. The pre-push hook runs the lint gate and the leak scan.
+- **Fork-only workflows:** `sync-upstream.yml` (daily upstream check), `claude.yml`.
 
 ### Reconciling counts
 
 When updating the Project Status table, derive — never copy:
 
 ```bash
-grep -c 'shouldRegister("' internal/mcp/tools_register.go        # expert-mode gated registrations
-grep -cE '^\s*"[A-Za-z0-9_]+":\s*true' internal/mcp/tools_focused.go  # focused whitelist
-git grep -cE '^func Test' -- '*_test.go' | awk -F: '{s+=$2} END {print s}'  # test functions (tracked files only)
-ls reports/ | wc -l                                               # reports
+grep -nE 'want(Hyperfocused|Focused|Expert)Tools\s*=' internal/mcp/tools_parity_test.go   # pinned mode counts (tested against the registry)
+git grep -cE '^func Test' -- '*_test.go' | awk -F: '{s+=$2} END {print s}'                 # test functions (tracked files only)
+go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... | grep -c .   # packages with tests
+ls reports/ | wc -l                                                                          # reports
 ```
 
-Expert total = gated count + 3 always-on tools registered outside `shouldRegister` (`GetConnectionInfo`, `GetFeatures`, `GetAbapHelp` in `tools_register.go`). Some gated names delegate to `s.registerX()` helpers in other files, so `mcp.NewTool` counts in `tools_register.go` alone undercount — use the `shouldRegister` count plus the always-on tools.
+Tool registration lives in `internal/mcp/tools_<domain>.go` (one `register*Tools` per domain), so grepping `tools_register.go` alone undercounts. When a tool is added or removed, update the pins in `tools_parity_test.go` and every published copy: `docs_parity_test.go` fails on any doc (README.md, CLAUDE.md, docs/cli-agents/*.md) that disagrees.
 
 ---
 
@@ -100,6 +97,8 @@ SAP_URL=http://host:50000 SAP_USER=user SAP_PASSWORD=pass ./vsp
 | `SAP_MODE` / `--mode` | Tool mode: `hyperfocused` (default since `880aa68`) · `focused` · `expert` — tool counts in Project Status |
 | `SAP_DISABLED_GROUPS` / `--disabled-groups` | Disable tool groups: `5`/`U`=UI5, `T`=Tests, `H`=HANA, `D`=Debug, `C`=CTS, `G`=Git, `GC`=gCTS, `R`=Reports, `I`=Install, `N`=i18n, `X`=Experimental |
 | `SAP_VERBOSE` / `--verbose` | Enable verbose logging to stderr |
+| `SAP_EXPECT` / `--expect` | Pin the connection to `SID[.CLIENT][/USER]`; refuse to log on or work against anything else |
+| `VSP_CACHE` / `VSP_CACHE_TTL` / `VSP_CACHE_PATH` | Response cache for GETs (in memory, or SQLite with a path); emptied on any write |
 | **Safety Configuration** | |
 | `SAP_READ_ONLY` / `--read-only` | Block all write operations (default: false) |
 | `SAP_BLOCK_FREE_SQL` / `--block-free-sql` | Block RunQuery execution (default: false) |
@@ -110,8 +109,8 @@ SAP_URL=http://host:50000 SAP_USER=user SAP_PASSWORD=pass ./vsp
 | `SAP_TRANSPORT_READ_ONLY` / `--transport-read-only` | Only allow read operations on transports (list, get) |
 | `SAP_ALLOWED_TRANSPORTS` / `--allowed-transports` | Restrict transport operations to specific transports (comma-separated, supports wildcards: "A4HK*") |
 | `SAP_ALLOW_TRANSPORTABLE_EDITS` / `--allow-transportable-edits` | Allow editing objects in transportable packages (default: false) |
-| `SAP_IMPACT_GATE` / `--impact-gate` | Blast-radius gate on writes: `off` (default) · `advise` (attach impact summary to write results) · `block` (additionally refuse high-impact writes until confirmed with the `confirm` token) |
-| `SAP_IMPACT_THRESHOLD` / `--impact-threshold` | Risk tier at which `--impact-gate=block` refuses: `high` (default) · `medium` (also gates unknown risk) |
+| `SAP_IMPACT_GATE` / `--impact-gate` | *(fork; returns with the impact-gate re-port — not in the v2.62.1 merge build)* Blast-radius gate on writes: `off` (default) · `advise` (attach impact summary to write results) · `block` (additionally refuse high-impact writes until confirmed with the `confirm` token) |
+| `SAP_IMPACT_THRESHOLD` / `--impact-threshold` | *(fork; see above)* Risk tier at which `--impact-gate=block` refuses: `high` (default) · `medium` (also gates unknown risk) |
 | **Feature Configuration (Safety Network)** | |
 | `SAP_FEATURE_HANA` / `--feature-hana` | HANA database detection: auto, on, off (default: auto) |
 | `SAP_FEATURE_ABAPGIT` / `--feature-abapgit` | abapGit integration: auto, on, off (default: auto) |
@@ -122,109 +121,100 @@ SAP_URL=http://host:50000 SAP_USER=user SAP_PASSWORD=pass ./vsp
 
 ⚠️ With no safety flags the server runs fully unrestricted (and warns on stderr). For anything beyond a sandbox, start from `--read-only` or `--allowed-packages`.
 
-## Codebase Structure
+## Codebase
 
 ```
-cmd/
-├── vsp/                  # Main CLI + MCP server (cli, devops, compile, deps, lsp, lua, workflow, ...)
-└── abapgit-pack/         # Standalone abapGit ZIP packer
-
-internal/
-├── mcp/                  # MCP server core + 38 handlers_*.go (one per domain: crud, git, graph, health, ...)
-└── lsp/                  # ABAP LSP server (online diagnostics, go-to-definition)
-
+cmd/vsp/              CLI entry + commands (devops_*.go per command family)
+internal/mcp/
+  handlers_*.go       Domain handlers (read, edit, debug, graph, ...)
+  tools_register.go   Mode logic (shouldRegister) + registration order
+  tools_<domain>.go   register*Tools per domain
+  tools_focused.go    Focused mode whitelist
+  handlers_universal.go  Hyperfocused single tool (SAP)
+  help/*.txt          Help topics (embedded)
+  readonly_classes_test.go  READ/MUTATE/EXECUTE classification of every tool and action
 pkg/
-├── adt/                  # ADT REST client (HTTP, CSRF, sessions, all SAP ops)
-├── abaplint/             # Native Go port of abaplint: lexer, statement parser, lint rules (oracle-verified)
-├── graph/                # Dependency graph engine: queries (slim/health/rename/impact/api-surface), builders, scopes
-├── ctxcomp/              # Context compression: dep resolution + contract injection for GetSource
-├── dsl/                  # Fluent API + YAML workflow engine, batch import/export, pipelines
-├── cache/                # In-memory + SQLite cache
-├── config/               # Multi-system profile management (add/list/switch)
-├── scripting/            # Lua VM + 50+ ADT tool bindings, REPL
-├── jseval/               # JavaScript evaluator
-├── llvm2abap/            # LLVM IR → ABAP compiler (research)
-├── ts2abap/              # TypeScript → ABAP transpiler (research)
-├── ts2go/                # TypeScript → Go transpiler (used to port abaplint)
-└── wasmcomp/             # WASM → ABAP AOT compiler (QuickJS proven on SAP)
-
-embedded/
-├── abap/                 # ABAP sources installed on SAP (ZADT_VSP service, debug, git, AMDP, reports, RFC)
-└── deps/                 # Embedded abapGit dependency ZIPs
-
-docs/                     # Architecture, ADRs, cli-agents guides, reviewer guide
-contexts/                 # Session handoff notes (chronological)
-reports/                  # Research / design / status reports (YYYY-MM-DD-NNN-title.md)
-articles/                 # Published articles (upstream author content — do not rewrite oisee URLs)
-abap/src/zadt_vsp/        # ABAP source mirror in abapGit format
-scripts/                  # Sync upstream, release helpers
-
-Makefile                  # Cross-compilation (9 platforms)
-ARCHITECTURE.md  ROADMAP.md  VISION.md  README_TOOLS.md
+  adt/                ADT client (HTTP, CSRF, sessions, all SAP ops), one file per domain:
+    client.go           Client, NewClient*, keep-alive, cookies, Language, Safety
+    package_guard.go    package allowlist (safety gate, used by checkMutation)
+    search.go  objects_read.go  package_read.go  ddic_read.go  query_sql.go  system_info.go
+    lock.go  create.go  delete.go  object_urls.go  table_create.go  ...
+    debugger.go         ADT debugger requests and parsers (no ZADT_VSP needed). The held stateful session lives in internal/mcp/handlers_debug_session.go; the standalone client methods use the ordinary transport
+    git_import.go       abapGit zip import / conditional delete (via ZADT_VSP)
+  graph/              Dependency graph engine
+    adtsource/          What the graph is read from on SAP; shared by cmd/vsp and internal/mcp
+  datacluster/        EXPORT data cluster parser (BALDAT, INDX, STXL)
+  sapcompress/        SAP LZH and LZC decoders
+  temse/  itf/        TemSe spool → lines; SAPscript ITF → Markdown
+  ctxcomp/            Context compression (dep resolution for read)
+  abaplint/           ABAP lexer + parser + lint rules
+  dsl/  cache/  scripting/   Fluent API and YAML workflows; caches; Lua
+  (the ABAP transpilers, ex-`vsp compile`, moved to github.com/oisee/abapiti)
+src/ + embedded/abap/ ZADT_VSP ABAP sources (embedded/ is generated from src/; CI fails on drift)
 ```
 
-> File-level detail rots fast. To list current files in a package: `ls pkg/<name>/`. To find a handler: `ls internal/mcp/handlers_*.go`.
-
-### Where things live
-
-| Task | Where |
+| Task | Files |
 |------|-------|
-| New MCP tool | `tools_register.go` + `handlers_<domain>.go` + (optional) `tools_focused.go` — see "Adding a New MCP Tool" below |
-| New ADT operation | `pkg/adt/` — `client.go` (read), `crud.go` (write), `devtools.go` (syntax/activate), `codeintel.go` (def/refs), `debugger.go` / `amdp_debugger.go`, `git.go`, `reports.go`, `transport.go`, `ui5.go`, `workflows.go` |
-| New graph query | `pkg/graph/queries_*.go` |
-| New ABAP lint rule | `pkg/abaplint/rules.go` |
-| New CLI command | `cmd/vsp/cli_*.go` (see existing: `cli_extra.go`, `cli_compile.go`, `cli_deps.go`, `devops.go`) |
-| Integration test | `pkg/adt/integration_test.go` (build tag `integration`) |
-| One-tool / hyperfocused mode | `internal/mcp/handlers_universal.go` |
+| Add MCP tool | `tools_<domain>.go` + `handlers_*.go` + `tools_focused.go` (see below) |
+| Add ADT operation | the domain file in `pkg/adt/`; `package_guard.go` when mutating |
+| Change help text | `internal/mcp/help/<topic>.txt`, then regenerate the help golden |
+| Touch SSO auth | `pkg/adt/sso*.go`, `cmd/vsp-sso/`, `cmd/vsp/sso.go` |
+| Add graph feature | `pkg/graph/`, `pkg/graph/adtsource/` |
+| Add lint rule | `pkg/abaplint/rules.go` |
+| Add integration test | `pkg/adt/integration_test.go` (honour `VSP_TEST_PACKAGE` / `VSP_TEST_TIMEOUT`) |
+| Change ZADT_VSP | `src/`, then regenerate `embedded/abap/`; keep the guard tests in `embedded/abap/*_test.go` pinning every refusal |
 
 ---
 
 ## Adding a New MCP Tool
 
-1. **Add ADT client method** in `pkg/adt/` (e.g. `client.go`, `crud.go`, `devtools.go`).
-2. **Register tool** in `internal/mcp/tools_register.go` with `shouldRegister("ToolName")` and the tool definition. (All registration goes through `registerTools()` in this file — there is no separate legacy path anymore.)
-3. **Whitelist for focused mode** (optional): add to `internal/mcp/tools_focused.go`. For tool grouping (`--disabled-groups`), update `tools_groups.go`.
-4. **Add handler** in the appropriate `internal/mcp/handlers_<domain>.go` (38 domain files exist; pick the closest fit or create a new one). Handlers are routed from `handleToolCall()` in `server.go`:
-
+1. Handler in `handlers_*.go`:
 ```go
-// In handlers_read.go (or appropriate domain file)
-func (s *Server) handleNewTool(ctx context.Context, args map[string]any) (*mcp.CallToolResult, error) {
-    name, _ := getString(args, "name")
-    result, err := s.client.NewMethod(ctx, name)
-    if err != nil {
-        return mcp.NewToolResultError(err.Error()), nil
-    }
-    return mcp.NewToolResultText(formatResult(result)), nil
+func (s *Server) handleX(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+    name, _ := req.GetArguments()["name"].(string)
+    result, err := s.adtClient.Method(ctx, name)
+    if err != nil { return newToolResultError(err.Error()), nil }
+    return mcp.NewToolResultText(format(result)), nil
 }
 ```
+2. Register it in the matching `tools_<domain>.go` with `shouldRegister("X")`. A new domain also needs a call in `tools_register.go`.
+3. Route it in `handlers_analysis.go` (or the appropriate router).
+4. Add it to `tools_focused.go` if it is needed in focused mode.
+5. Classify it in `internal/mcp/readonly_classes_test.go` as READ, MUTATE or EXECUTE. The read-only invariant test fails with "classify me" otherwise.
+6. Run `go test ./internal/mcp -run 'TestToolRegistryGolden|TestHelpGolden' -update-tools-golden -update-help-golden` and commit the golden diff.
 
-5. **Add integration test** in `pkg/adt/integration_test.go` (build tag `integration`).
-6. **Update `README_TOOLS.md`** tool reference table.
-
-### AMDP WebSocket Client Pattern (via ZADT_VSP)
-
-AMDP/HANA debugging uses a WebSocket connection to the ZADT_VSP APC handler instead of plain REST — the debug session is stateful and event-driven (`pkg/adt/amdp_websocket.go` for the Go client, `embedded/abap/zcl_vsp_amdp_service.clas.abap` for the ABAP side). Handlers call the WS client directly (`s.amdpWSClient.Step(...)`) rather than going through the ADT REST client.
-
-## Testing
-
-- **Unit tests:** `go test ./...` — 17 packages, notably `internal/mcp` (server/registration), `pkg/adt` (client, HTTP, safety, transport, codeintel, debugger), `pkg/cache`, `pkg/config`, `pkg/dsl`, `pkg/graph`, `pkg/scripting`.
-- **Integration tests:** `go test -tags=integration -v ./pkg/adt/` — create objects in `$TMP`, clean up after. Manual test program: `ZTEST_MCP_CRUD` in `$TMP`.
-- **Known gap:** `internal/mcp` handler routing (esp. `handlers_universal.go`) is only thinly tested — `handlers_source_test.go` covers WriteSource validation and the impact-confirm round-trip; broader routing coverage pending — see Current Priorities.
-
-## ADT API Reference
-
-- `/sap/bc/adt/discovery` — API discovery document
-- `reports/adt-abap-internals-documentation.md` — detailed endpoint analysis
+**Safety gates come before any write.** Read-only, operation filters and free SQL are refused before anything is sent. With `--allowed-packages`, `checkMutation` may first send a read to resolve an existing object's package. It never writes before the gate has passed.
 
 ---
 
+## Working against a live SAP system
+
+- **Use only the dedicated test user, and print it first.** A `.vsp.json` in the working directory beats environment variables. Run live CLI checks from an empty scratch directory and confirm the user with `vsp config show` before the first request.
+- **Pin the target with `--expect SID.CLIENT/USER`** (or `SAP_EXPECT`). A wrong user is then refused before any logon, and a wrong system or client before anything else is sent.
+- **Stop at the first 401. Don't retry.** A wrong password for a real user counts against `login/fails_to_user_lock`, and one sweep locks the account for a day. After that, even the correct password returns 401.
+- **To provoke a failure, use these in order:**
+  1. a client-side refusal (`--block-free-sql`, `--disallowed-ops`);
+  2. an `httptest` server that returns 403;
+  3. an object that doesn't exist;
+  4. an unresolvable hostname;
+  5. a user that doesn't exist, for a few requests only.
+
+  Never a real user with a wrong password.
+- **Throwaway objects go in `$TMP` or a `$ZVSP_*` scratch package.** End every live run with proof that nothing is left: search by prefix, read each object back (404), and confirm no ENQUEUE locks remain.
+- **After testing a branch's ZADT_VSP, reinstall main's.**
+- **vsp never runs a transport import.** Adding a request to the import queue is allowed. The import stays a human step in STMS.
+
 ## Common Issues
 
-1. **CSRF errors** — auto-refreshed in `http.go`
-2. **Lock conflicts** — edit handler does auto lock/unlock
-3. **Session issues** — some CRUD/debugger flows are session-sensitive; verify stateful/stateless before changing transport or auth logic
-4. **Auth** — use basic OR cookies, not both
-5. **ZADT_VSP** — WebSocket debug/RFC/RunReport require it installed on SAP
+1. **CSRF errors** are auto-refreshed in `http.go`.
+2. **Locks and sessions:** a lock handle lives in a stateful session, and any stateless request between LOCK and the write can kill it (423). See [`docs/dev-notes.md`](docs/dev-notes.md#lock-handles-and-sessions-91-family). Check stateful vs stateless before changing transport or auth logic.
+3. **Auth:** use basic auth OR cookies, never both. `HasBasicAuth()` disables `ReauthFunc`, so a stray `SAP_USER`/`SAP_PASSWORD` alongside SSO silently kills auto-refresh.
+4. **Expired SSO sessions don't return 401.** ICF forwards to the IdP, and a logon page arrives under a 200. Detection is by origin and by a missing CSRF token (`http.go`).
+5. **ZADT_VSP** (the APC/WebSocket bridge) is required for the WebSocket-based MCP features: RFC and RunReport over the bridge, abapGit zip import and delete, and transport upload. Classic RFC (`vsp rfc call`, `vsp rfc run`) and ADT debugging don't need it.
+6. **Response cache** (`VSP_CACHE`, `pkg/adt/response_cache.go`):
+   - It keeps GET answers and data-preview queries on the tables in `stableTables`.
+   - It is emptied on any write through the client.
+   - A change made by someone else inside the TTL is invisible to it.
 
 ## Security
 
@@ -280,15 +270,20 @@ replace the tracked version with a synthetic placeholder. Rule of
 thumb: "would a stranger reading this file be able to identify the
 customer, the system, or a live account?" If yes, redact.
 
+**The leak scan (inherited from upstream CI) enforces this** in CI and at pre-push, in full only where the identifier list is available. Fork PRs (no secret) and a pre-push run without `.local/leak-identifiers.txt` check generic patterns only, so treat those as partial. It reads text, hex, base64 and UTF-16, checks every added line and commit message, and takes its identifier list from the `VSP_LEAK_IDENTIFIERS` secret or `.local/leak-identifiers.txt`. Exceptions go in `.github/ci/leakscan-allow.txt`, each with a reason, in a PR of their own. The rule of thumb: could a stranger reading this file identify the customer, the system or a live account? If yes, redact. On this fork, set the `VSP_LEAK_IDENTIFIERS` repo secret, or the CI scan stays partial.
+
 ## Conventions
 
-### Object Naming
-| Object Type | Pattern | Example |
-|-------------|---------|---------|
-| Programs | `ZADT_<nn>_<name>` | `ZADT_00_DEBUG_TEST` |
-| Classes | `ZCL_ADT_<name>` | `ZCL_ADT_DEBUG_HELPER` |
-| Interfaces | `ZIF_ADT_<name>` | `ZIF_ADT_DEBUGGABLE` |
-| Function Groups | `ZADT_<nn>_<name>` | `ZADT_00_UTILS` |
+**SAP object names:** the kind prefix, then the domain token `VSP`, then the name. There is never an underscore straight after `Z`.
+
+| Kind | Form | Ours |
+|------|------|------|
+| Class | `ZCL_<domain>_<name>` | `ZCL_VSP_GIT_SERVICE` |
+| Interface | `ZIF_<domain>_<name>` | `ZIF_VSP_SERVICE` |
+| Program / function group / FM / message class | `Z<domain>_<name>` | `ZVSP_GIT_IMPORT` |
+| Package | `$ZADT_VSP` | |
+
+A numeric bucket (`ZCL_VSP_00_AMDP_TEST`) is used only for test fixtures. Older `ZADT_CL_*` / `ZCL_ADT_*` names have `ZCL_VSP_*` successors; don't add more.
 
 ### Debugging via Unit Tests
 To trigger breakpoints programmatically (without SAP GUI):
@@ -303,7 +298,7 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 
 ### Report Naming Convention
 
-**Format:** `./reports/{YYYY-MM-DD-<number>-<title>}.md` — sequential numbers starting from 001 each day, lowercase hyphen-separated titles. Date range so far: 2025-12-02 through 2026-08-15. Browse `reports/` for the full listing; the 11 reference documents (ADT discovery/internals/capability guides, cookie-auth guide, focused-mode proposal, Go-port assessment, rename analysis) are non-numbered.
+**Format:** `./reports/{YYYY-MM-DD-<number>-<title>}.md` — sequential numbers starting from 001 each day, lowercase hyphen-separated titles. Date range so far: 2025-12-02 through 2026-10-02. Browse `reports/` for the full listing; the 11 reference documents (ADT discovery/internals/capability guides, cookie-auth guide, focused-mode proposal, Go-port assessment, rename analysis) are non-numbered.
 
 ### Creating New Reports
 
@@ -321,12 +316,29 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 **Related Documents:** Links to related reports
 ```
 
+---
+
+## Areas Requiring Care
+
+| Area | Notes |
+|------|-------|
+| `pkg/adt/package_guard.go`, `checkMutation` | Safety gate. Move it in its own commit; never weaken it in a refactor |
+| `internal/mcp/readonly_*_test.go` | Judges what goes on the wire, not the label: a write labelled READ that goes over WebSocket or RFC isn't caught |
+| `pkg/adt/git_import.go` + `src/zcl_vsp_git_service.clas.abap` | Conditional delete: version read under the lock; sha256 decides over the stamp; dependent objects first |
+| `handlers_amdp.go` | Experimental: session works, breakpoints unreliable |
+| `pkg/adt/ui5.go` | Writes through the ADT filestore (upload, delete, create app) and is MCP-reachable. With `--allowed-packages` set, every UI5 mutation is refused, because app→package resolution is unimplemented |
+| `pkg/datacluster/` | Reverse-engineered format. A marker or type code not seen in `testdata/` fails loudly: add the fixture first, then the code |
+| `pkg/adt/sso*.go` | Under WSL the browser step must be a Windows process (PRT/WAM); needs `vsp-sso.exe` from `make sso-helper` |
+| ABAP transpilers (ex-`vsp compile`) | Moved to [ABAPiti](https://github.com/oisee/abapiti); fix them there, not here |
+| `docs/cli-agents/*` | Config drift: Codex TOML differs from the Claude/Gemini JSON docs |
+| `pkg/adt/impact*.go` (fork) | Impact gate: set aside in the v2.62.1 sync, being re-ported. Enforce at the primitive (`UpdateSource`, class-include write), not only at the MCP handler |
+
 ## Feature Status
 
 | Area | Status |
 |------|--------|
-| Impact-gated writes | ✅ Merged — blast-radius summary on update/edit/delete/rename (impact block: callers, packages, transport recency, risk tier, agent advice), opt-in block gate with confirm tokens; SAP_IMPACT_GATE/SAP_IMPACT_THRESHOLD (see flags table); integration coverage in pkg/adt/integration_impact_test.go; design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md) |
-| ActivateMultiple | ✅ Batch activation in one ADT request with mutual-dependency resolution (Eclipse parity); `ActivatePackage` rewired to use it; hyperfocused route `ACTIVATE_MULTI` (upstream PR #150, cherry-picked 2026-08-15) |
+| Impact-gated writes | 🚧 Re-port in progress after the v2.62.1 sync (was: ✅ merged — blast-radius summary on update/edit/delete/rename (impact block: callers, packages, transport recency, risk tier, agent advice), opt-in block gate with confirm tokens; SAP_IMPACT_GATE/SAP_IMPACT_THRESHOLD (see flags table); integration coverage in pkg/adt/integration_impact_test.go; design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md)) |
+| ActivateMultiple | ✅ Batch activation in one ADT request with mutual-dependency resolution (Eclipse parity); `ActivatePackage` rewired to use it; hyperfocused route `ACTIVATE_MULTI` (upstream PR #150; now via the v2.62.1 sync) |
 | Write-safety & session hardening | ✅ Upstream PR #156 cherry-picked 2026-08-15: CSRF fetch stays in the stateful session (supersedes #120/#125), logical `Success=false` fails closed across ExecuteABAP/copy/deploy/rename/DSL/MCP WriteSource, persistent CLI safety flags, installer verification, per-system safety fields; audit: [reports/2026-08-15-002-upstream-vsp-bug-audit.md](reports/2026-08-15-002-upstream-vsp-bug-audit.md) — mocks-verified, live sandbox canary pending |
 | Claude Code plugin (`plugin/`) | ✅ `vsp-abap-developer` — 21 skills (incl. `bootstrap-system-context` system-profile probe), trigger/scope description formula, Codex manifest; `scripts/validate-skills.py` lints manifests in CI; skills tracked + sanitized as of 2026-08-15 |
 | Transport Changelog (v2.39.0) | ✅ `vsp changelog` / `vsp changes` — E070/E070A/E07T-driven package & CR-level change correlation |
@@ -344,7 +356,7 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 | ABAP LSP server | ✅ `internal/lsp/` — online diagnostics, go-to-definition |
 | MCP handler domains | ✅ `cds`, `codeanalysis`, `gcts`, `graph`, `health`, `i18n`, `revisions`, `testing`, `transport_analysis` |
 | `pkg/graph/` engine | 🚧 See Current Priorities |
-| AMDP Debugger | ⚠️ Experimental — session works, breakpoints need investigation (expert mode only) |
+| AMDP Debugger | ⚠️ Experimental — upstream v2.44–2.46 added AMDP debugging over plain ADT (breakpoints fire, SQLScript variables, statement traces); table-variable values still unreliable |
 | UI5/BSP Mgmt | ⚠️ Partial — Read ops work; Create needs alternate API |
 
 ## DSL & Workflow Usage

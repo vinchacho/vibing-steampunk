@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/vinchacho/vibing-steampunk/pkg/config"
 	"github.com/spf13/cobra"
+	"github.com/vinchacho/vibing-steampunk/pkg/adt"
+	"github.com/vinchacho/vibing-steampunk/pkg/config"
 )
 
 func init() {
@@ -106,7 +107,7 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 
 	// Environment variables
 	fmt.Println("Environment Variables (SAP_* / VSP_*):")
-	envVars := []string{"SAP_URL", "SAP_USER", "SAP_CLIENT", "SAP_LANGUAGE", "SAP_INSECURE", "SAP_MODE", "VSP_TRANSPORT_ATTRIBUTE"}
+	envVars := []string{"SAP_URL", "SAP_USER", "SAP_CLIENT", "SAP_LANGUAGE", "SAP_INSECURE", "SAP_MODE", "SAP_EXPECT", "VSP_TRANSPORT_ATTRIBUTE"}
 	hasEnv := false
 	for _, key := range envVars {
 		if val := os.Getenv(key); val != "" {
@@ -119,6 +120,16 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 	}
 	if os.Getenv("SAP_PASSWORD") != "" {
 		fmt.Printf("  SAP_PASSWORD=***\n")
+		hasEnv = true
+	}
+	if v := os.Getenv("SAP_TRANSPORT_CMD"); v != "" {
+		// The program's name only: its arguments may name a profile or a
+		// path that is nobody else's business.
+		name := "(malformed)"
+		if argv, err := parseTransportCmdEnv(v); err == nil {
+			name = adt.TransportCmdName(argv)
+		}
+		fmt.Printf("  SAP_TRANSPORT_CMD=transport-cmd:%s\n", name)
 		hasEnv = true
 	}
 	if !hasEnv {
@@ -147,7 +158,11 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 		for name, sys := range cfg.Systems {
 			pwdStatus := "env"
 			envKey := fmt.Sprintf("VSP_%s_PASSWORD", strings.ToUpper(name))
-			if sys.Password != "" {
+			if sys.SNC != nil {
+				pwdStatus = "- snc:" + sys.SNC.System + "." + sys.SNC.Client + "/" + sys.SNC.User
+			} else if len(sys.TransportCmd) > 0 {
+				pwdStatus = "- transport-cmd:" + adt.TransportCmdName(sys.TransportCmd)
+			} else if sys.Password != "" {
 				pwdStatus = "inline"
 			} else if os.Getenv(envKey) != "" {
 				pwdStatus = "env ✓"
@@ -177,9 +192,15 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 					cacheStatus = "on"
 				}
 			}
-			fmt.Printf("    %s: %s [%s@%s] pwd:%s attr:%s cache:%s%s\n", name, sys.URL, sys.User, sys.Client, pwdStatus, attrStatus, cacheStatus, marker)
+			expect := ""
+			if sys.Expect != "" {
+				expect = " expect:" + strings.ToUpper(sys.Expect)
+			}
+			fmt.Printf("    %s: %s [%s@%s] pwd:%s attr:%s cache:%s%s%s\n", name, sys.URL, sys.User, sys.Client, pwdStatus, attrStatus, cacheStatus, expect, marker)
 		}
 	}
+
+	printLogonSources(os.Stdout, cfg)
 
 	// MCP config
 	fmt.Println("\nMCP Config (.mcp.json):")
@@ -460,6 +481,9 @@ func runVspToMcp(cmd *cobra.Command, args []string) error {
 	}
 
 	exported := 0
+	// Only tell the user to go fill in a password if some system actually left a
+	// placeholder for one. An SSO export has nothing to fill in.
+	needsPassword := false
 	for name, sys := range vspCfg.Systems {
 		// Build server entry
 		serverName := "vsp"
@@ -471,8 +495,26 @@ func runVspToMcp(cmd *cobra.Command, args []string) error {
 			"--url", sys.URL,
 		}
 
-		// Cookie auth or user/password auth
-		if sys.CookieFile != "" {
+		// SSO, cookie auth, or user/password auth
+		if sys.UsesSSO() {
+			// The session is captured on demand and refreshed when it lapses,
+			// so nothing that expires is written into the client's config.
+			serverArgs = append(serverArgs, "--sso", "--sso-system", name)
+			if sys.SSO != nil {
+				if sys.SSO.TriggerURL != "" {
+					serverArgs = append(serverArgs, "--sso-trigger-url", sys.SSO.TriggerURL)
+				}
+				if sys.SSO.Profile != "" {
+					serverArgs = append(serverArgs, "--sso-profile", sys.SSO.Profile)
+				}
+				if sys.SSO.Helper != "" {
+					serverArgs = append(serverArgs, "--sso-helper", sys.SSO.Helper)
+				}
+				if sys.SSO.OnExpiry != "" {
+					serverArgs = append(serverArgs, "--sso-on-expiry", sys.SSO.OnExpiry)
+				}
+			}
+		} else if sys.CookieFile != "" {
 			serverArgs = append(serverArgs, "--cookie-file", sys.CookieFile)
 		} else if sys.CookieString != "" {
 			serverArgs = append(serverArgs, "--cookie-string", sys.CookieString)
@@ -494,8 +536,9 @@ func runVspToMcp(cmd *cobra.Command, args []string) error {
 
 		// Build env block - only add password placeholder if using user auth
 		envBlock := make(map[string]string)
-		if sys.CookieFile == "" && sys.CookieString == "" {
+		if sys.CookieFile == "" && sys.CookieString == "" && !sys.UsesSSO() {
 			envBlock["SAP_PASSWORD"] = "YOUR_PASSWORD_HERE"
+			needsPassword = true
 		}
 
 		server := map[string]interface{}{
@@ -527,7 +570,9 @@ func runVspToMcp(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("\nExported %d systems to .mcp.json\n", exported)
-	fmt.Println("IMPORTANT: Edit .mcp.json and fill in SAP_PASSWORD values!")
+	if needsPassword {
+		fmt.Println("IMPORTANT: Edit .mcp.json and fill in SAP_PASSWORD values!")
+	}
 	return nil
 }
 
@@ -819,7 +864,7 @@ func GetAllToolNames() []string {
 		// Git/abapGit (requires ZADT_VSP)
 		"GitTypes", "GitExport",
 		// Install tools
-		"InstallZADTVSP", "InstallAbapGit", "ListDependencies", "InstallDummyTest",
+		"InstallZADTVSP", "ListDependencies",
 		// UI5/BSP
 		"UI5ListApps", "UI5GetApp", "UI5GetFileContent",
 		"UI5CreateApp", "UI5DeleteApp", "UI5DeleteFile", "UI5UploadFile",
@@ -885,10 +930,9 @@ SAP_INSECURE=false
 # VSP_TRANSPORT_ATTRIBUTE=SAPTEST
 
 # Tool Mode (optional)
-# hyperfocused = 1 universal SAP tool (default)
-# focused = curated tool whitelist
-# expert = all registered tools
-# SAP_MODE=focused
+# focused = 81 essential tools (default)
+# expert = all 122 tools
+SAP_MODE=focused
 
 # Safety Options (optional)
 # SAP_READ_ONLY=false

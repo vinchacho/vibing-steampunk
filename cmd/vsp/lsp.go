@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/spf13/cobra"
 	"github.com/vinchacho/vibing-steampunk/internal/lsp"
 	"github.com/vinchacho/vibing-steampunk/pkg/adt"
-	"github.com/spf13/cobra"
 )
 
 var lspCmd = &cobra.Command{

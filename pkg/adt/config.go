@@ -6,7 +6,8 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -51,9 +52,65 @@ type Config struct {
 	// TerminalID for debugger session (shared with SAP GUI for cross-tool debugging)
 	TerminalID string
 
+	// CTSProject and TransportTarget are what a request vsp creates is filed
+	// under when the caller names neither: the CTS project (E070A
+	// SAP_CTS_PROJECT) and the transport target. Empty leaves both to SAP.
+	CTSProject      string
+	TransportTarget string
+
+	// Cache keeps successful GET responses for CacheTTL and hands them back
+	// until a modifying request empties it. CacheStore is where they live;
+	// nil means in memory, for the life of the process.
+	Cache      bool
+	CacheTTL   time.Duration
+	CacheStore ResponseStore
+
 	// ReauthFunc is called on 401 to re-authenticate (e.g., re-run SAML dance).
 	// Returns fresh cookies for the SAP system. Only used when HasBasicAuth() is false.
 	ReauthFunc func(ctx context.Context) (map[string]string, error)
+
+	// ReauthTimeout caps one re-authentication attempt. Zero uses the default,
+	// which suits a re-auth that runs unattended. Raise it where the flow may
+	// stop to ask a human something — a browser sign-in with a second factor
+	// takes far longer than any machine-to-machine handshake.
+	ReauthTimeout time.Duration
+
+	// ReauthReadOnly limits an externally refreshed credential source to a
+	// safe, unlocked GET or HEAD retry. A new browser session cannot inherit an
+	// ADT lock handle, and replaying a mutation after changing credentials leaves
+	// its remote result unknowable. Cookie files opt into this narrow policy;
+	// interactive SSO keeps its established recovery behaviour.
+	ReauthReadOnly bool
+
+	// ProxyContextIDGuard enables a workaround for session-holding proxy
+	// chains such as the SAP Business Application Studio destination proxy
+	// (HTTP_PROXY=127.0.0.1:8887 → secure-outbound-connectivity → BTP
+	// destination → Cloud Connector). Verified against BAS: the chain keeps
+	// the SAP sap-contextid itself — a live Set-Cookie for it never reaches
+	// the client, deletion cookies do — and injects the stored context into
+	// every request that carries no Cookie header. A stateless request served
+	// in that context ends it on the SAP side, after which every following
+	// request fails with ICMENOSESSION and the chain never recovers on its
+	// own. The ICM honours the first sap-contextid in the Cookie header, so an
+	// explicit empty "sap-contextid=" suppresses the injection. When enabled:
+	// stateless requests carry that empty cookie (the stateful context
+	// survives), the CSRF probe and every LOCK open a fresh stateful context
+	// with it (the chain re-learns the live one from the response), and after
+	// UNLOCK or DELETE a stateless probe without the cookie retires the context.
+	// Also enabled via SAP_PROXY_CONTEXTID_GUARD=true.
+	ProxyContextIDGuard bool
+
+	// Expect pins the system, client and user this client must find on the
+	// other end (see identity.go). Nil: no pin, no preflight, no extra request.
+	Expect *IdentityPin
+
+	// TransportCmd, when set, is the argv (no shell) of a helper process that
+	// carries every ADT request: vsp writes each request to its stdin and
+	// reads the answer from its stdout (see stdio_transport.go). The helper
+	// authenticates, so vsp sends no credentials of its own; BaseURL still
+	// names the system, for the ADT paths and the Host header, and may be a
+	// placeholder such as https://sidecar.invalid.
+	TransportCmd []string
 }
 
 // Option is a functional option for configuring the ADT client.
@@ -63,6 +120,24 @@ type Option func(*Config)
 func WithClient(client string) Option {
 	return func(c *Config) {
 		c.Client = client
+	}
+}
+
+// WithCache turns the response cache on. ttl 0 means DefaultCacheTTL.
+func WithCache(ttl time.Duration) Option {
+	return func(c *Config) {
+		c.Cache = true
+		c.CacheTTL = ttl
+	}
+}
+
+// WithCacheStore turns the cache on with a store of the caller's choosing,
+// such as pkg/cache's SQLite one that survives the process.
+func WithCacheStore(store ResponseStore, ttl time.Duration) Option {
+	return func(c *Config) {
+		c.Cache = true
+		c.CacheTTL = ttl
+		c.CacheStore = store
 	}
 }
 
@@ -77,6 +152,14 @@ func WithLanguage(lang string) Option {
 func WithInsecureSkipVerify() Option {
 	return func(c *Config) {
 		c.InsecureSkipVerify = true
+	}
+}
+
+// WithProxyContextIDGuard enables the session-holding-proxy workaround
+// (see Config.ProxyContextIDGuard).
+func WithProxyContextIDGuard() Option {
+	return func(c *Config) {
+		c.ProxyContextIDGuard = true
 	}
 }
 
@@ -160,6 +243,30 @@ func WithAllowedTransports(transports ...string) Option {
 	}
 }
 
+// WithTransportChoice sets how a write with no request named picks one:
+// "auto" (the default) or "off".
+func WithTransportChoice(mode string) Option {
+	return func(c *Config) {
+		c.Safety.TransportChoice = mode
+	}
+}
+
+// WithCTSProject files every request vsp creates under this CTS project,
+// unless the caller names another.
+func WithCTSProject(project string) Option {
+	return func(c *Config) {
+		c.CTSProject = project
+	}
+}
+
+// WithTransportTarget sets the target of every request vsp creates, unless the
+// caller names another.
+func WithTransportTarget(target string) Option {
+	return func(c *Config) {
+		c.TransportTarget = target
+	}
+}
+
 // WithAllowTransportableEdits enables editing objects that require transport requests.
 // By default, only local objects ($TMP, $* packages) can be edited.
 // When enabled, users can provide transport parameters to EditSource/WriteSource.
@@ -217,6 +324,30 @@ func WithReauthFunc(f func(ctx context.Context) (map[string]string, error)) Opti
 	}
 }
 
+// WithReauthTimeout caps a single re-authentication attempt.
+func WithReauthTimeout(d time.Duration) Option {
+	return func(c *Config) {
+		c.ReauthTimeout = d
+	}
+}
+
+// WithReadOnlyReauth limits automatic session recovery to unlocked GET and
+// HEAD requests. It is intended for credential sources that another process
+// refreshes, such as --cookie-file.
+func WithReadOnlyReauth() Option {
+	return func(c *Config) {
+		c.ReauthReadOnly = true
+	}
+}
+
+// WithTransportCmd sends every ADT request through a helper process over its
+// stdin and stdout instead of a TCP connection (see Config.TransportCmd).
+func WithTransportCmd(argv []string) Option {
+	return func(c *Config) {
+		c.TransportCmd = append([]string(nil), argv...)
+	}
+}
+
 // WithTerminalID sets the debugger terminal ID.
 // Use the same ID as SAP GUI to enable cross-tool breakpoint sharing.
 // SAP GUI stores this in: Windows Registry HKCU\Software\SAP\ABAP Debugging\TerminalID
@@ -229,7 +360,10 @@ func WithTerminalID(terminalID string) Option {
 
 // NewHTTPClient creates an http.Client configured for the given Config.
 func (c *Config) NewHTTPClient() *http.Client {
-	jar, _ := cookiejar.New(nil)
+	// One jar for the client's lifetime: session recovery empties it in place
+	// (see Transport.resetCookieJar) rather than replacing client.Jar under
+	// concurrent requests.
+	jar := newResettableJar()
 
 	transport := &http.Transport{
 		Proxy: http.ProxyFromEnvironment, // Honor HTTP_PROXY/HTTPS_PROXY env vars
@@ -243,22 +377,119 @@ func (c *Config) NewHTTPClient() *http.Client {
 		Transport: transport,
 		Timeout:   c.Timeout,
 	}
+	// A transport command replaces only the wire: the jar, the timeout and
+	// the redirect policy below stay as they are. Combined with credentials
+	// vsp would send itself, nothing is sent at all.
+	if len(c.TransportCmd) > 0 {
+		if err := c.CheckTransportCmd(); err != nil {
+			client.Transport = failingRoundTripper{err: err}
+		} else {
+			client.Transport = NewStdioTransport(c.TransportCmd)
+		}
+	}
 
-	// Preserve Authorization header across redirects.
-	// Go's default strips it per RFC 7235 §4.2, but SAP BTP/Cloud
-	// authentication flows require it to survive redirects.
-	// Without this, BTP users get 401 even though curl works (issue #90).
+	// Preserve ADT-critical headers across redirects.
+	//
+	// Go's default strips Authorization / WWW-Authenticate / Cookie / Cookie2
+	// on cross-origin redirects per RFC 7235 §4.2 — SAP BTP/Cloud SAML flows
+	// need Authorization back, otherwise the IdP dance drops it and the user
+	// gets 401 even though curl works (issue #90).
+	//
+	// Custom headers like X-CSRF-Token and X-sap-adt-sessiontype are *not*
+	// in Go's sensitive-headers list, so Go technically forwards them by
+	// default. We re-set them explicitly anyway for two reasons:
+	//   - defensive: guards against any Go version or middleware tweak that
+	//     decides to strip custom headers on its own;
+	//   - intent: makes it obvious in the code that these two headers are
+	//     load-bearing for the lock→write→unlock ADT sequence. If either
+	//     goes missing across a redirect, the second hop hits SAP with a
+	//     fresh (stateless) session-type or a missing CSRF token, and the
+	//     lock handle / mutation is rejected.
+	// Only for hops that stay on the SAP host. Re-attaching unconditionally
+	// sent Basic credentials and the session CSRF token to whatever host the
+	// chain led to — and an expired session on an SSO system leads to the
+	// identity provider, which is why redirectedAwayFromSAP exists.
+	//
+	// Off-host the headers are DELETED, not merely left unset. Go's own
+	// makeHeadersCopier runs before CheckRedirect and copies every header that
+	// is not on its sensitive list — Authorization, Www-Authenticate, Cookie
+	// and Cookie2 are stripped cross-origin, X-CSRF-Token and
+	// X-sap-adt-sessiontype are not. So declining to *set* them here left the
+	// session's CSRF token going to the identity provider exactly as before;
+	// only an explicit Del actually stops it.
+	//
+	// The other half of that ordering is why the same-host branch is nearly a
+	// no-op: Go already preserves Authorization for a same-host or subdomain
+	// hop, so the re-attach only ever added anything cross-origin — which is
+	// now refused. A BTP SAML flow that genuinely needs Authorization on a
+	// foreign host (issue #90's abap → abap-web hop) therefore no longer gets
+	// it, and would need an explicit, named allowance for that one host rather
+	// than a blanket "any host in the chain".
+	//
+	// The comparison is on the *hostname*, case-folded — not on host:port.
+	// Two reasons, and they pull the same way:
+	//   - `==` on the raw host made an ICM redirect that merely changed the
+	//     case of the FQDN, or spelled out :443, look foreign, and the headers
+	//     this handler exists to preserve were dropped on an intra-SAP hop.
+	//   - the Del below must not be stricter than Go's own rule, which ignores
+	//     the port entirely (shouldCopyHeaderOnRedirect compares hostnames).
+	//     A box that answers on 44300 and redirects to 8443 is one machine;
+	//     deleting Basic credentials there would break a hop that worked
+	//     before this handler existed.
+	//
+	// The hostname alone is not enough, though: a hop from https to http on the
+	// same host would send Basic credentials and the CSRF token in clear text.
+	// So the scheme may never fall back — see keepsSAPCredentials. A port change
+	// that stays on https, or climbs from http to https (the ICM's own HTTP
+	// redirect), is still one machine and keeps its headers.
+	//
+	// redirectedAwayFromSAP (http.go) compares host:port with EqualFold, so it
+	// is stricter on the port and identical on case; the difference only shows
+	// on a port-changing hop, where this predicate is deliberately the looser
+	// of the two.
+	sapURL, _ := url.Parse(c.BaseURL)
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return fmt.Errorf("too many redirects")
 		}
-		if len(via) > 0 {
-			if auth := via[0].Header.Get("Authorization"); auth != "" {
-				req.Header.Set("Authorization", auth)
-			}
+		if len(via) == 0 {
+			return nil
+		}
+		if !keepsSAPCredentials(sapURL, req.URL) {
+			req.Header.Del("Authorization")
+			req.Header.Del("X-CSRF-Token")
+			req.Header.Del("X-sap-adt-sessiontype")
+			return nil
+		}
+		first := via[0]
+		if auth := first.Header.Get("Authorization"); auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		if csrf := first.Header.Get("X-CSRF-Token"); csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		if st := first.Header.Get("X-sap-adt-sessiontype"); st != "" {
+			req.Header.Set("X-sap-adt-sessiontype", st)
 		}
 		return nil
 	}
 
 	return client
+}
+
+// keepsSAPCredentials reports whether a redirect target may still receive the
+// Basic credentials, the CSRF token and the session type of the request that
+// was sent to the SAP system at base: the same hostname (case-folded, port
+// ignored) and no downgrade from https to http. An unparseable or
+// scheme-less BaseURL has no hostname and keeps nothing — that holds the
+// credentials-off-host rule; the alternative is to silently disable the whole
+// handler.
+func keepsSAPCredentials(base, target *url.URL) bool {
+	if base == nil || target == nil || base.Hostname() == "" {
+		return false
+	}
+	if !strings.EqualFold(base.Hostname(), target.Hostname()) {
+		return false
+	}
+	return !strings.EqualFold(base.Scheme, "https") || strings.EqualFold(target.Scheme, "https")
 }

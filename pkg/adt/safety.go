@@ -71,90 +71,12 @@ type SafetyConfig struct {
 	// Use --allow-transportable-edits or SAP_ALLOW_TRANSPORTABLE_EDITS=true to enable
 	AllowTransportableEdits bool
 
-	// ImpactGate controls blast-radius analysis on write operations:
-	//   "off" (default) - compute nothing
-	//   "advise"        - compute an impact summary before each logical write
-	//                     and attach it to the result
-	//   "block"         - additionally refuse writes whose risk is at or above
-	//                     ImpactThreshold until confirmed with a token
-	// Both "advise" and "block" compute; only "off" skips computation entirely.
-	// Empty is treated as "off". Use --impact-gate or SAP_IMPACT_GATE.
-	ImpactGate string
-
-	// ImpactThreshold sets the risk tier at which ImpactGate "block" refuses
-	// a write:
-	//   "high" (default) - only high-risk writes gate; "unknown" does not, so
-	//                      a broken lookup can never brick writes
-	//   "medium"         - medium- and high-risk writes gate, and "unknown"
-	//                      gates too
-	// Empty is treated as "high". Use --impact-threshold or SAP_IMPACT_THRESHOLD.
-	ImpactThreshold string
-}
-
-// Impact gate modes (SafetyConfig.ImpactGate).
-const (
-	ImpactGateOff    = "off"
-	ImpactGateAdvise = "advise"
-	ImpactGateBlock  = "block"
-)
-
-// Impact gate thresholds (SafetyConfig.ImpactThreshold). Deliberately aliased
-// to the risk tier constants produced by classifyImpactRisk (impact.go, same
-// package) so the threshold values and risk-tier strings cannot drift apart.
-const (
-	ImpactThresholdHigh   = riskHigh
-	ImpactThresholdMedium = riskMedium
-)
-
-// NormalizeImpactGate validates an impact gate value and returns it lowercased
-// and trimmed. Empty input returns the default ("off"). Invalid values return
-// an error listing the valid choices.
-func NormalizeImpactGate(v string) (string, error) {
-	v = strings.ToLower(strings.TrimSpace(v))
-	switch v {
-	case "":
-		return ImpactGateOff, nil
-	case ImpactGateOff, ImpactGateAdvise, ImpactGateBlock:
-		return v, nil
-	}
-	return "", fmt.Errorf("invalid impact gate: %q (must be 'off', 'advise', or 'block')", v)
-}
-
-// NormalizeImpactThreshold validates an impact threshold value and returns it
-// lowercased and trimmed. Empty input returns the default ("high"). Invalid
-// values return an error listing the valid choices.
-func NormalizeImpactThreshold(v string) (string, error) {
-	v = strings.ToLower(strings.TrimSpace(v))
-	switch v {
-	case "":
-		return ImpactThresholdHigh, nil
-	case ImpactThresholdHigh, ImpactThresholdMedium:
-		return v, nil
-	}
-	return "", fmt.Errorf("invalid impact threshold: %q (must be 'high' or 'medium')", v)
-}
-
-// DefaultSafetyConfig returns a safe default configuration (read-only, no free SQL)
-func DefaultSafetyConfig() SafetyConfig {
-	return SafetyConfig{
-		ReadOnly:        true,
-		BlockFreeSQL:    true,
-		AllowedOps:      "RSQTI", // Read, Search, Query, Test, Intelligence only
-		ImpactGate:      ImpactGateOff,
-		ImpactThreshold: ImpactThresholdHigh,
-	}
-}
-
-// UnrestrictedSafetyConfig returns a configuration with no restrictions
-// WARNING: Use with caution - allows all operations including destructive ones
-func UnrestrictedSafetyConfig() SafetyConfig {
-	return SafetyConfig{
-		ReadOnly:        false,
-		BlockFreeSQL:    false,
-		AllowedOps:      "", // Empty = all allowed
-		ImpactGate:      ImpactGateOff,
-		ImpactThreshold: ImpactThresholdHigh,
-	}
+	// TransportChoice says what a write to a transportable object does when
+	// no request is named: "auto" (or empty) picks one the way the editor
+	// would — the object's own, else an open request of the user's that
+	// fits — and creates one when none does and transports are enabled;
+	// "off" leaves the choice to SAP, which generates a request per write.
+	TransportChoice string
 }
 
 // IsUnrestricted reports whether the config imposes no restrictions at all:
@@ -166,6 +88,25 @@ func (s *SafetyConfig) IsUnrestricted() bool {
 		s.AllowedOps == "" &&
 		s.DisallowedOps == "" &&
 		len(s.AllowedPackages) == 0
+}
+
+// DefaultSafetyConfig returns a safe default configuration (read-only, no free SQL)
+func DefaultSafetyConfig() SafetyConfig {
+	return SafetyConfig{
+		ReadOnly:     true,
+		BlockFreeSQL: true,
+		AllowedOps:   "RSQTI", // Read, Search, Query, Test, Intelligence only
+	}
+}
+
+// UnrestrictedSafetyConfig returns a configuration with no restrictions
+// WARNING: Use with caution - allows all operations including destructive ones
+func UnrestrictedSafetyConfig() SafetyConfig {
+	return SafetyConfig{
+		ReadOnly:     false,
+		BlockFreeSQL: false,
+		AllowedOps:   "", // Empty = all allowed
+	}
 }
 
 // DevelopmentSafetyConfig returns a config suitable for development (local packages only)
@@ -348,7 +289,12 @@ func (s *SafetyConfig) CheckTransport(transport, opName string, isWrite bool) er
 		return fmt.Errorf("transport operation '%s' is blocked: transports not enabled (use --enable-transports or SAP_ENABLE_TRANSPORTS=true)", opName)
 	}
 
-	// Check write permissions
+	// Check write permissions. --read-only covers transports too: creating,
+	// releasing, deleting, merging or moving a request changes the system as
+	// surely as an edit does.
+	if isWrite && s.ReadOnly {
+		return fmt.Errorf("transport write operation '%s' is blocked: read-only mode enabled", opName)
+	}
 	if isWrite && s.TransportReadOnly {
 		return fmt.Errorf("transport write operation '%s' is blocked: transport read-only mode enabled", opName)
 	}
@@ -458,13 +404,6 @@ func (s *SafetyConfig) String() string {
 
 	if s.AllowTransportableEdits {
 		parts = append(parts, "TRANSPORTABLE-EDITS-ALLOWED")
-	}
-
-	if s.ImpactGate == ImpactGateAdvise || s.ImpactGate == ImpactGateBlock {
-		parts = append(parts, fmt.Sprintf("ImpactGate=%s", s.ImpactGate))
-		if s.ImpactThreshold == ImpactThresholdMedium {
-			parts = append(parts, "ImpactThreshold=medium")
-		}
 	}
 
 	if len(parts) == 0 {

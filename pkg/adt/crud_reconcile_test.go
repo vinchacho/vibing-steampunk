@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -34,11 +33,10 @@ type routedResponse struct {
 type recordedCall struct {
 	method string
 	path   string
-	query  url.Values
 }
 
 func (m *methodPathMock) Do(req *http.Request) (*http.Response, error) {
-	m.calls = append(m.calls, recordedCall{method: req.Method, path: req.URL.Path, query: req.URL.Query()})
+	m.calls = append(m.calls, recordedCall{method: req.Method, path: req.URL.Path})
 	for _, r := range m.routes {
 		if r.method != "" && r.method != req.Method {
 			continue
@@ -113,7 +111,6 @@ func newReconcileClient(t *testing.T, mock *methodPathMock) *Client {
 	cfg := NewConfig("https://sap.example.com:44300", "user", "pass",
 		WithAllowedPackages("$TMP"),
 		WithEnableTransports(),
-		WithAllowTransportableEdits(),
 	)
 	transport := NewTransportWithClient(cfg, mock)
 	return NewClientWithTransport(cfg, transport)
@@ -159,7 +156,7 @@ func TestCreateObject_CleanFailureBeforePersistence(t *testing.T) {
 	}
 }
 
-func TestReconcileFailedCreate_DoesNotDeletePreExistingObject(t *testing.T) {
+func TestReconcileFailedCreateDoesNotDeletePreExistingObject(t *testing.T) {
 	mock := &methodPathMock{}
 	client := newReconcileClient(t, mock)
 	createErr := &APIError{
@@ -177,38 +174,6 @@ func TestReconcileFailedCreate_DoesNotDeletePreExistingObject(t *testing.T) {
 	}
 	if len(mock.calls) != 0 {
 		t.Fatalf("reconciliation touched a pre-existing object: %#v", mock.calls)
-	}
-}
-
-func TestPackageExistsUsesDirectResource(t *testing.T) {
-	tests := []struct {
-		name       string
-		status     int
-		wantExists bool
-		wantErr    bool
-	}{
-		{name: "existing empty package", status: http.StatusOK, wantExists: true},
-		{name: "missing package", status: http.StatusNotFound},
-		{name: "inconclusive server error", status: http.StatusInternalServerError, wantErr: true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mock := &methodPathMock{routes: []routedResponse{
-				resp(http.MethodGet, "/packages/$SYNTHETIC", tt.status, "synthetic response"),
-			}}
-			client := newReconcileClient(t, mock)
-			exists, err := client.PackageExists(context.Background(), "$SYNTHETIC")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("error = %v, wantErr=%t", err, tt.wantErr)
-			}
-			if exists != tt.wantExists {
-				t.Fatalf("exists = %t, want %t", exists, tt.wantExists)
-			}
-			if len(mock.calls) != 1 || mock.calls[0].method != http.MethodGet {
-				t.Fatalf("unexpected calls: %#v", mock.calls)
-			}
-		})
 	}
 }
 
@@ -274,6 +239,9 @@ func TestCreateObject_PartialPersistenceLockFails(t *testing.T) {
 		routes: []routedResponse{
 			resp("", "discovery", 200, "ok"),
 			resp(http.MethodPost, "nodestructure", 200, packageNodeStructureXML),
+			// The delete gate resolves the package before the cleanup locks
+			// anything (issue #238), so it must pass for the lock to be reached.
+			resp("", "informationsystem/search", 200, searchZTESTInTmpXML),
 			// Specific path (with name) before broad. Lock POST →
 			// 403 to simulate "locked by another user".
 			resp(http.MethodGet, "/programs/programs/ZTEST", 200, "<p/>"),
@@ -386,6 +354,7 @@ type capturedReq struct {
 	method      string
 	path        string
 	sessionType string
+	cookie      string
 }
 
 func (h *headerCaptureMock) Do(req *http.Request) (*http.Response, error) {
@@ -393,6 +362,7 @@ func (h *headerCaptureMock) Do(req *http.Request) (*http.Response, error) {
 		method:      req.Method,
 		path:        req.URL.Path,
 		sessionType: req.Header.Get("X-sap-adt-sessiontype"),
+		cookie:      req.Header.Get("Cookie"),
 	})
 	return h.inner.Do(req)
 }
@@ -475,6 +445,9 @@ func TestRecoverFailedCreate_LockHeldByAnother(t *testing.T) {
 	mock := &methodPathMock{
 		routes: []routedResponse{
 			resp("", "discovery", 200, "ok"),
+			// Without the package lookup the recovery stops at the mutation
+			// gate and never reaches the lock this test is about.
+			resp("", "informationsystem/search", 200, searchZTESTInTmpXML),
 			resp(http.MethodGet, "/programs/programs/ZTEST", 200, "<p/>"),
 			resp(http.MethodPost, "/programs/programs/ZTEST", 403, "locked by another user"),
 		},
@@ -488,6 +461,15 @@ func TestRecoverFailedCreate_LockHeldByAnother(t *testing.T) {
 	})
 	if pce == nil {
 		t.Fatal("expected PartialCreateError, got nil")
+	}
+	locked := false
+	for _, c := range mock.calls {
+		if c.method == http.MethodPost && strings.Contains(c.path, "/programs/programs/ZTEST") {
+			locked = true
+		}
+	}
+	if !locked {
+		t.Fatalf("recovery never tried to lock the object; calls: %#v", mock.calls)
 	}
 	if pce.CleanupOK {
 		t.Error("CleanupOK = true, want false — lock acquisition failed")
@@ -606,11 +588,17 @@ func TestCreateTestInclude_UsesStatefulSession(t *testing.T) {
 	}
 }
 
-// TestLockObject_PreservesModificationSupport covers issue #141:
-// MODIFICATION_SUPPORT is Modification Assistant metadata, not an edit
-// permission. LockObject must preserve the value for callers without
-// converting a successful server lock into a client-side rejection.
-func TestLockObject_PreservesModificationSupport(t *testing.T) {
+// TestLockObject_AllowsNoModificationWithHandle pins the corrected reading of
+// MODIFICATION_SUPPORT. The original issue #91 guard failed the LOCK whenever
+// SAP said "NoModification", but that field does not mean "you cannot write":
+// it is what SAP returns for local/customer objects that need no modification
+// recording. Verified against A4H — LOCK on a local global class returns
+// IS_LOCAL=X, MODIFICATION_SUPPORT=NoModification and a valid LOCK_HANDLE, and
+// the PUT of .../source/main that follows returns 200. Worse, the guard
+// returned before unlocking, so every blocked attempt leaked the ENQUEUE it had
+// just taken and the object became genuinely unusable behind our own orphan
+// lock.
+func TestLockObject_AllowsNoModificationWithHandle(t *testing.T) {
 	const noModLockXML = `<?xml version="1.0" encoding="UTF-8"?>
 <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
   <asx:values>
@@ -619,7 +607,7 @@ func TestLockObject_PreservesModificationSupport(t *testing.T) {
       <CORRNR></CORRNR>
       <CORRUSER></CORRUSER>
       <CORRTEXT></CORRTEXT>
-      <IS_LOCAL></IS_LOCAL>
+      <IS_LOCAL>X</IS_LOCAL>
       <IS_LINK_UP></IS_LINK_UP>
       <MODIFICATION_SUPPORT>NoModification</MODIFICATION_SUPPORT>
     </DATA>
@@ -628,26 +616,99 @@ func TestLockObject_PreservesModificationSupport(t *testing.T) {
 	mock := &methodPathMock{
 		routes: []routedResponse{
 			resp("", "discovery", 200, "ok"),
-			resp(http.MethodPost, "/oo/classes/ZREADONLY", 200, noModLockXML),
+			resp(http.MethodPost, "/oo/classes/ZLOCAL", 200, noModLockXML),
 		},
 	}
 	cfg := NewConfig("https://sap.example.com:44300", "user", "pass")
 	transport := NewTransportWithClient(cfg, mock)
 	client := NewClientWithTransport(cfg, transport)
 
-	result, err := client.LockObject(
+	lock, err := client.LockObject(
+		context.Background(),
+		"/sap/bc/adt/oo/classes/ZLOCAL",
+		"MODIFY",
+	)
+	if err != nil {
+		t.Fatalf("LockObject returned error for a usable lock handle: %v", err)
+	}
+	if lock.LockHandle != "HANDLE-X" {
+		t.Errorf("LockHandle = %q, want \"HANDLE-X\"", lock.LockHandle)
+	}
+	if lock.ModificationSupport != "NoModification" {
+		t.Errorf("ModificationSupport = %q, want it preserved for the caller", lock.ModificationSupport)
+	}
+}
+
+// TestLockObject_RejectsLockWithoutHandle keeps the genuinely unusable case
+// from issue #91 covered: a LOCK that comes back without a handle leaves
+// nothing to write with, so it must fail at the LOCK call with an actionable
+// message rather than at a confusing 423 InvalidLockHandle seconds later.
+func TestLockObject_RejectsLockWithoutHandle(t *testing.T) {
+	const noHandleLockXML = `<?xml version="1.0" encoding="UTF-8"?>
+<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+    <DATA>
+      <LOCK_HANDLE></LOCK_HANDLE>
+      <MODIFICATION_SUPPORT>NoModification</MODIFICATION_SUPPORT>
+    </DATA>
+  </asx:values>
+</asx:abap>`
+	mock := &methodPathMock{
+		routes: []routedResponse{
+			resp("", "discovery", 200, "ok"),
+			resp(http.MethodPost, "/oo/classes/ZREADONLY", 200, noHandleLockXML),
+		},
+	}
+	cfg := NewConfig("https://sap.example.com:44300", "user", "pass")
+	transport := NewTransportWithClient(cfg, mock)
+	client := NewClientWithTransport(cfg, transport)
+
+	_, err := client.LockObject(
 		context.Background(),
 		"/sap/bc/adt/oo/classes/ZREADONLY",
 		"MODIFY",
 	)
-	if err != nil {
-		t.Fatalf("LockObject returned an error for valid metadata: %v", err)
+	if err == nil {
+		t.Fatal("LockObject should have returned an error for a LOCK without a handle, got nil")
 	}
-	if result.LockHandle != "HANDLE-X" {
-		t.Errorf("LockHandle = %q, want HANDLE-X", result.LockHandle)
+	if !strings.Contains(err.Error(), "not modifiable") {
+		t.Errorf("error = %q, want to contain \"not modifiable\"", err.Error())
 	}
-	if result.ModificationSupport != "NoModification" {
-		t.Errorf("ModificationSupport = %q, want NoModification", result.ModificationSupport)
+	if !strings.Contains(err.Error(), "NoModification") {
+		t.Errorf("error = %q, want to surface the raw modificationSupport value", err.Error())
+	}
+}
+
+// TestLockObject_SurfacesEnqueueConflict covers the EU510 case: another
+// session (often a dead one of our own) still holds the ENQUEUE, and ADT
+// answers _action=LOCK with an exception document. Parsed as a lock result
+// that used to degrade into an empty LockResult and a misleading
+// "NoModification" report; the real message must reach the caller.
+func TestLockObject_SurfacesEnqueueConflict(t *testing.T) {
+	const conflictXML = `<?xml version="1.0" encoding="utf-8"?><exc:exception xmlns:exc="http://www.sap.com/abapxml/types/communicationframework"><namespace id="com.sap.adt"/><type id="ExceptionResourceNoAccess"/><message lang="EN">User TESTUSER is currently editing ZCL_DEMO_LOCKED</message></exc:exception>`
+	mock := &methodPathMock{
+		routes: []routedResponse{
+			resp("", "discovery", 200, "ok"),
+			resp(http.MethodPost, "/oo/classes/ZCL_DEMO_LOCKED", 200, conflictXML),
+		},
+	}
+	cfg := NewConfig("https://sap.example.com:44300", "user", "pass")
+	transport := NewTransportWithClient(cfg, mock)
+	client := NewClientWithTransport(cfg, transport)
+
+	_, err := client.LockObject(
+		context.Background(),
+		"/sap/bc/adt/oo/classes/ZCL_DEMO_LOCKED",
+		"MODIFY",
+	)
+	if err == nil {
+		t.Fatal("LockObject should have returned an error for an ADT exception, got nil")
+	}
+	if !strings.Contains(err.Error(), "currently editing") {
+		t.Errorf("error = %q, want SAP's own EU510 message", err.Error())
+	}
+	if !strings.Contains(err.Error(), "ExceptionResourceNoAccess") {
+		t.Errorf("error = %q, want the ADT exception type", err.Error())
 	}
 }
 
@@ -693,204 +754,73 @@ func TestLockObject_AllowsNoModificationOnReadLock(t *testing.T) {
 	}
 }
 
-const syntheticTransportLockXML = `<?xml version="1.0" encoding="UTF-8"?>
-<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
-  <asx:values><DATA>
-    <LOCK_HANDLE>SYNTHETIC-HANDLE</LOCK_HANDLE>
-    <CORRNR>REQ-SYN-001</CORRNR>
-    <MODIFICATION_SUPPORT>NoModification</MODIFICATION_SUPPORT>
-  </DATA></asx:values>
-</asx:abap>`
-
-const syntheticLocalLockXML = `<?xml version="1.0" encoding="UTF-8"?>
-<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
-  <asx:values><DATA>
-    <LOCK_HANDLE>SYNTHETIC-HANDLE</LOCK_HANDLE>
-  </DATA></asx:values>
-</asx:abap>`
-
-func TestUpdateSource_UsesLockCorrelationTransport(t *testing.T) {
-	mock := &methodPathMock{routes: []routedResponse{
-		resp("", "discovery", http.StatusOK, ""),
-		resp(http.MethodPost, "/programs/programs/ZSYNTHETIC", http.StatusOK, syntheticTransportLockXML),
-		resp(http.MethodPut, "/source/main", http.StatusOK, ""),
-	}}
-	cfg := NewConfig("https://sap.example.com:44300", "user", "pass",
-		WithAllowTransportableEdits(),
-		WithAllowedTransports("REQ-SYN-*"),
-	)
-	client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, mock))
-
-	lock, err := client.LockObject(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC", "MODIFY")
-	if err != nil {
-		t.Fatalf("LockObject failed: %v", err)
-	}
-	if err := client.UpdateSource(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC/source/main", "REPORT zsynthetic.", lock.LockHandle, ""); err != nil {
-		t.Fatalf("UpdateSource failed: %v", err)
-	}
-
-	for _, call := range mock.calls {
-		if call.method == http.MethodPut {
-			if got := call.query.Get("corrNr"); got != "REQ-SYN-001" {
-				t.Fatalf("PUT corrNr = %q, want REQ-SYN-001", got)
-			}
-			return
-		}
-	}
-	t.Fatal("no PUT request was sent")
-}
-
-func TestUpdateSource_ExplicitTransportOverridesLockCorrelation(t *testing.T) {
-	mock := &methodPathMock{routes: []routedResponse{
-		resp("", "discovery", http.StatusOK, ""),
-		resp(http.MethodPost, "/programs/programs/ZSYNTHETIC", http.StatusOK, syntheticTransportLockXML),
-		resp(http.MethodPut, "/source/main", http.StatusOK, ""),
-	}}
-	cfg := NewConfig("https://sap.example.com:44300", "user", "pass",
-		WithAllowTransportableEdits(),
-		WithAllowedTransports("REQ-EXPLICIT-*"),
-	)
-	client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, mock))
-
-	lock, err := client.LockObject(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC", "MODIFY")
-	if err != nil {
-		t.Fatalf("LockObject failed: %v", err)
-	}
-	if err := client.UpdateSource(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC/source/main", "REPORT zsynthetic.", lock.LockHandle, "REQ-EXPLICIT-001"); err != nil {
-		t.Fatalf("UpdateSource failed: %v", err)
-	}
-
-	foundPUT := false
-	for _, call := range mock.calls {
-		if call.method == http.MethodPut {
-			foundPUT = true
-			if call.query.Get("corrNr") != "REQ-EXPLICIT-001" {
-				t.Fatalf("PUT corrNr = %q, want explicit transport", call.query.Get("corrNr"))
-			}
-		}
-	}
-	if !foundPUT {
-		t.Fatal("no PUT request was sent")
-	}
-}
-
-func TestUpdateSource_LockCorrelationStillHonorsSafety(t *testing.T) {
-	tests := []struct {
-		name    string
-		options []Option
+// TestDeleteObject_ReleasesProxyContext pins the tail of a delete chain
+// behind a session-holding proxy: a DELETE consumes the lock handle but never
+// sends an UNLOCK, so the ENQUEUE stays with the stateful context until the
+// proxy times the session out. With the guard on, DeleteObject must retire the
+// context after the DELETE the same way UnlockObject does — a stateless HEAD
+// on discovery without a Cookie, so the proxy injects the context to end.
+func TestDeleteObject_ReleasesProxyContext(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		guard       bool
+		wantRelease bool
 	}{
-		{name: "transportable edits disabled"},
-		{name: "transport not allowed", options: []Option{WithAllowTransportableEdits(), WithAllowedTransports("REQ-OTHER-*")}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mock := &methodPathMock{routes: []routedResponse{
-				resp("", "discovery", http.StatusOK, ""),
-				resp(http.MethodPost, "/programs/programs/ZSYNTHETIC", http.StatusOK, syntheticTransportLockXML),
-			}}
-			cfg := NewConfig("https://sap.example.com:44300", "user", "pass", tt.options...)
-			client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, mock))
-			lock, err := client.LockObject(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC", "MODIFY")
+		{name: "guard on retires the context", guard: true, wantRelease: true},
+		{name: "guard off sends nothing extra", guard: false, wantRelease: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &methodPathMock{
+				routes: []routedResponse{
+					resp("", "discovery", 200, "ok"),
+					resp("", "informationsystem/search", 200, searchZTESTInTmpXML),
+					resp(http.MethodDelete, "/programs/programs/ZTEST", 200, ""),
+				},
+			}
+			tracker := &headerCaptureMock{inner: mock}
+			opts := []Option{WithAllowedPackages("$TMP")}
+			if tc.guard {
+				opts = append(opts, WithProxyContextIDGuard())
+			}
+			cfg := NewConfig("https://sap.example.com:44300", "user", "pass", opts...)
+			client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, tracker))
+
+			err := client.DeleteObject(context.Background(), "/sap/bc/adt/programs/programs/ZTEST", "TESTHANDLE", "")
 			if err != nil {
-				t.Fatalf("LockObject failed: %v", err)
+				t.Fatalf("DeleteObject failed: %v", err)
 			}
-			err = client.UpdateSource(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC/source/main", "REPORT zsynthetic.", lock.LockHandle, "")
-			if err == nil {
-				t.Fatal("UpdateSource should be blocked by transport safety")
-			}
-			for _, call := range mock.calls {
-				if call.method == http.MethodPut {
-					t.Fatal("blocked mutation sent a PUT request")
+
+			deleteAt := -1
+			for i, c := range tracker.captured {
+				if c.method == http.MethodDelete {
+					deleteAt = i
 				}
+			}
+			if deleteAt < 0 {
+				t.Fatal("no DELETE request was sent")
+			}
+			var release *capturedReq
+			for i := deleteAt + 1; i < len(tracker.captured); i++ {
+				c := tracker.captured[i]
+				if c.method == http.MethodHead && strings.HasSuffix(c.path, "/core/discovery") {
+					release = &tracker.captured[i]
+				}
+			}
+			if !tc.wantRelease {
+				if release != nil {
+					t.Fatalf("DELETE was followed by a HEAD on discovery although the guard is off: %+v", tracker.captured)
+				}
+				return
+			}
+			if release == nil {
+				t.Fatalf("DELETE was not followed by the stateless HEAD that retires the proxy context: %+v", tracker.captured)
+			}
+			if release.sessionType != "stateless" {
+				t.Errorf("release X-sap-adt-sessiontype = %q, want \"stateless\"", release.sessionType)
+			}
+			if release.cookie != "" {
+				t.Errorf("release Cookie = %q, want none so the proxy injects the context to be released", release.cookie)
 			}
 		})
 	}
-}
-
-func TestUpdateSource_PropagatesWriteFailuresWithoutBlindRetry(t *testing.T) {
-	for _, status := range []int{http.StatusLocked, http.StatusConflict, http.StatusBadRequest} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			mock := &methodPathMock{routes: []routedResponse{
-				resp("", "discovery", http.StatusOK, ""),
-				resp(http.MethodPut, "/source/main", status, "synthetic write failure"),
-			}}
-			cfg := NewConfig("https://sap.example.com:44300", "user", "pass")
-			client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, mock))
-			err := client.UpdateSource(context.Background(), "/sap/bc/adt/programs/programs/ZSYNTHETIC/source/main", "REPORT zsynthetic.", "SYNTHETIC-HANDLE", "")
-			var apiErr *APIError
-			if !errors.As(err, &apiErr) || apiErr.StatusCode != status {
-				t.Fatalf("error = %v, want API status %d", err, status)
-			}
-			putCount := 0
-			for _, call := range mock.calls {
-				if call.method == http.MethodPut {
-					putCount++
-				}
-			}
-			if putCount != 1 {
-				t.Fatalf("PUT count = %d, want 1", putCount)
-			}
-		})
-	}
-}
-
-func TestEditSource_NoPackageLookupBetweenLockAndWriteAndUnlocksOnFailure(t *testing.T) {
-	mock := &methodPathMock{routes: []routedResponse{
-		resp(http.MethodGet, "informationsystem/search", http.StatusOK, `<?xml version="1.0"?><adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core"><adtcore:objectReference adtcore:uri="/sap/bc/adt/programs/programs/zsynthetic" adtcore:type="PROG/P" adtcore:name="ZSYNTHETIC" adtcore:packageName="$TMP"/></adtcore:objectReferences>`),
-		resp(http.MethodGet, "/source/main", http.StatusOK, "REPORT zsynthetic."),
-		resp(http.MethodPost, "/programs/programs/ZSYNTHETIC", http.StatusOK, syntheticLocalLockXML),
-		resp(http.MethodPut, "/source/main", http.StatusLocked, "synthetic lock failure"),
-	}}
-	cfg := NewConfig("https://sap.example.com:44300", "user", "pass", WithAllowedPackages("$TMP"))
-	client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, mock))
-	result, err := client.EditSourceWithOptions(
-		context.Background(),
-		"/sap/bc/adt/programs/programs/ZSYNTHETIC",
-		"REPORT zsynthetic.",
-		"REPORT zsynthetic_changed.",
-		&EditSourceOptions{SyntaxCheck: false},
-	)
-	if err != nil {
-		t.Fatalf("EditSourceWithOptions returned error: %v", err)
-	}
-	if result == nil || !strings.Contains(result.Message, "Failed to update source") {
-		t.Fatalf("unexpected result: %#v", result)
-	}
-
-	searches, lockIndex, putIndex, unlockIndex := 0, -1, -1, -1
-	for i, call := range mock.calls {
-		if strings.Contains(call.path, "informationsystem/search") {
-			searches++
-		}
-		if call.method == http.MethodPost && call.query.Get("_action") == "LOCK" {
-			lockIndex = i
-		}
-		if call.method == http.MethodPut {
-			putIndex = i
-		}
-		if call.method == http.MethodPost && call.query.Get("_action") == "UNLOCK" {
-			unlockIndex = i
-		}
-	}
-	if searches != 1 || lockIndex < 0 || putIndex != lockIndex+1 || unlockIndex <= putIndex {
-		t.Fatalf("unsafe request order: %#v", mock.calls)
-	}
-}
-
-func TestMutationPackageMarkerDoesNotBypassOperationOrTransportPolicy(t *testing.T) {
-	ctx := withMutationPackageChecked(context.Background())
-	t.Run("operation", func(t *testing.T) {
-		cfg := NewConfig("https://sap.example.com:44300", "user", "pass", WithSafety(SafetyConfig{DisallowedOps: "U"}))
-		client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, &methodPathMock{}))
-		if err := client.checkMutation(ctx, MutationContext{Op: OpUpdate, OpName: "synthetic update"}); err == nil {
-			t.Fatal("marked context bypassed operation policy")
-		}
-	})
-	t.Run("transport", func(t *testing.T) {
-		cfg := NewConfig("https://sap.example.com:44300", "user", "pass")
-		client := NewClientWithTransport(cfg, NewTransportWithClient(cfg, &methodPathMock{}))
-		if err := client.checkMutation(ctx, MutationContext{Op: OpUpdate, OpName: "synthetic update", Transport: "REQ-SYN-001"}); err == nil {
-			t.Fatal("marked context bypassed transport policy")
-		}
-	})
 }

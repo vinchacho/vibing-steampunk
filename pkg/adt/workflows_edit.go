@@ -10,28 +10,39 @@ import (
 
 // EditSourceResult represents the result of editing source code.
 type EditSourceResult struct {
-	Success        bool              `json:"success"`
-	ObjectURL      string            `json:"objectUrl"`
-	ObjectName     string            `json:"objectName"`
-	MatchCount     int               `json:"matchCount"`
-	OldString      string            `json:"oldString,omitempty"`
-	NewString      string            `json:"newString,omitempty"`
-	SyntaxErrors   []string          `json:"syntaxErrors,omitempty"`
-	SyntaxWarnings []string          `json:"syntaxWarnings,omitempty"`
-	Activation     *ActivationResult `json:"activation,omitempty"`
-	Impact         *ImpactSummary    `json:"impact,omitempty"`
-	Message        string            `json:"message,omitempty"`
-	Method         string            `json:"method,omitempty"` // Method name if method-level edit
+	// Transport is the request the write went under, and TransportNote
+	// says how it was chosen when the caller named none.
+	Transport          string            `json:"transport,omitempty"`
+	TransportNote      string            `json:"transportNote,omitempty"`
+	Success            bool              `json:"success"`
+	ObjectURL          string            `json:"objectUrl"`
+	ObjectName         string            `json:"objectName"`
+	MatchCount         int               `json:"matchCount"`
+	OldString          string            `json:"oldString,omitempty"`
+	NewString          string            `json:"newString,omitempty"`
+	SyntaxErrors       []string          `json:"syntaxErrors,omitempty"`
+	SyntaxWarnings     []string          `json:"syntaxWarnings,omitempty"`
+	Activation         *ActivationResult `json:"activation,omitempty"`
+	ExpectedSourceHash string            `json:"expectedSourceHash,omitempty"`
+	TargetSourceHash   string            `json:"targetSourceHash,omitempty"`
+	VerifiedSourceHash string            `json:"verifiedSourceHash,omitempty"`
+	Message            string            `json:"message,omitempty"`
+	Method             string            `json:"method,omitempty"` // Method name if method-level edit
 }
 
 // EditSourceOptions provides optional parameters for EditSource.
 type EditSourceOptions struct {
-	ReplaceAll      bool   // If true, replace all occurrences; if false, require unique match
-	SyntaxCheck     bool   // If true, validate syntax before saving (default: true if not set)
-	IgnoreWarnings  bool   // If true, only block on errors (E), allow warnings (W) and info (I)
-	CaseInsensitive bool   // If true, ignore case when matching
-	Method          string // For CLAS only: constrain search/replace to this method only
-	Transport       string // Transport request number (required for non-$TMP packages)
+	ReplaceAll  bool // If true, replace all occurrences; if false, require unique match
+	SyntaxCheck bool // If true, validate syntax before saving (default: true if not set)
+	// Deprecated: warnings no longer block an edit, so this has no effect.
+	// Kept so existing callers keep compiling and existing MCP arguments keep
+	// being accepted rather than rejected as unknown. Warnings are reported in
+	// EditSourceResult.SyntaxWarnings and named in the result message.
+	IgnoreWarnings     bool
+	CaseInsensitive    bool   // If true, ignore case when matching
+	Method             string // For CLAS only: constrain search/replace to this method only
+	Transport          string // Transport request number (required for non-$TMP packages)
+	ExpectedSourceHash string // Optional SourceHash returned by GetSource
 }
 
 // normalizeLineEndings converts CRLF to LF for consistent matching
@@ -151,38 +162,31 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	if opts == nil {
 		opts = &EditSourceOptions{SyntaxCheck: true}
 	}
+	ctx = withExpectedSourceHash(ctx, opts.ExpectedSourceHash)
 
-	// Advisory blast radius: computed once, before the policy gate and lock
-	// acquisition (never between LOCK and PUT). EditSource always targets an
-	// existing object, so there is no create-path exemption here. Skipped
-	// when the local op-type policy would refuse the write anyway (e.g.
-	// read-only mode): checkSafety is local and idempotent, and checkMutation
-	// below re-runs the same OpUpdate/"EditSource" check to produce the
-	// refusal error.
-	var impact *ImpactSummary
-	if impactGateActive(&c.config.Safety) && c.checkSafety(OpUpdate, "EditSource") == nil {
-		impact = c.computeURLWriteImpact(ctx, objectURL)
-		ctx = withImpactComputed(ctx, impact, OpUpdate, objectURL)
-	}
-
-	// Unified mutation policy gate (op type + package + transport)
-	if err := c.checkMutation(ctx, MutationContext{
+	// Unified mutation policy gate (op type + package + transport). The mark
+	// on the returned context stops the identical package resolve running a
+	// second time from inside the lock window, where it would retire the
+	// session the lock handle lives in (issue #91). A class include marks the
+	// same key as its parent class, which is the object ADT resolves the
+	// package from either way.
+	ctx, err := c.gateAndMark(ctx, MutationContext{
 		Op:        OpUpdate,
 		OpName:    "EditSource",
 		ObjectURL: objectURL,
 		Transport: opts.Transport,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
-	ctx = withMutationPackageChecked(ctx)
 	// SyntaxCheck defaults to true if not explicitly set (zero value is false, so we need to handle this)
 	// Note: caller should explicitly set SyntaxCheck=false if they don't want it
 
 	result := &EditSourceResult{
-		ObjectURL: objectURL,
-		OldString: oldString,
-		NewString: newString,
-		Impact:    impact,
+		ObjectURL:          objectURL,
+		OldString:          oldString,
+		NewString:          newString,
+		ExpectedSourceHash: opts.ExpectedSourceHash,
 	}
 
 	// Extract object name from URL for error messages
@@ -191,13 +195,19 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		result.ObjectName = parts[len(parts)-1]
 	}
 
+	// The route segments are matched on an ASCII-lowercased copy, so an
+	// uppercase caller is not misread as a plain class (#118). The copy has the
+	// same byte offsets, so the names are sliced from objectURL itself and keep
+	// their case: a namespaced class stays %2FDMO%2FCL_FLIGHT.
+	lowerURL := lowerASCII(objectURL)
+
 	// Detect if this is a class URL (not an include)
-	isClass := strings.Contains(objectURL, "/sap/bc/adt/oo/classes/") && !strings.Contains(objectURL, "/includes/")
+	isClass := strings.Contains(lowerURL, "/sap/bc/adt/oo/classes/") && !strings.Contains(lowerURL, "/includes/")
 	var classNameForMethod string
 	if isClass && opts.Method != "" {
 		// Extract class name for method-level isolation
 		classesPrefix := "/sap/bc/adt/oo/classes/"
-		if idx := strings.Index(objectURL, classesPrefix); idx >= 0 {
+		if idx := strings.Index(lowerURL, classesPrefix); idx >= 0 {
 			rest := objectURL[idx+len(classesPrefix):]
 			if slashIdx := strings.Index(rest, "/"); slashIdx > 0 {
 				classNameForMethod = rest[:slashIdx]
@@ -208,8 +218,9 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		result.Method = opts.Method
 	}
 
-	// Detect if this is a class include (e.g., /sap/bc/adt/oo/classes/ZCL_FOO/includes/testclasses)
-	isClassInclude := strings.Contains(objectURL, "/includes/")
+	// Detect if this is a class include (e.g., /sap/bc/adt/oo/classes/ZCL_FOO/includes/testclasses).
+	// Program includes (/programs/includes/ZZ_NAME) are NOT class includes — /includes/ is their collection path.
+	isClassInclude := strings.Contains(lowerURL, "/oo/classes/") && strings.Contains(lowerURL, "/includes/")
 	var className string
 	var includeType ClassIncludeType
 	var parentClassURL string
@@ -217,13 +228,13 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	if isClassInclude {
 		// Parse class name and include type from URL
 		// URL format: /sap/bc/adt/oo/classes/{class_name}/includes/{include_type}
-		includesIdx := strings.Index(objectURL, "/includes/")
+		includesIdx := strings.Index(lowerURL, "/includes/")
 		if includesIdx > 0 {
 			classesPrefix := "/sap/bc/adt/oo/classes/"
-			if strings.Contains(objectURL, classesPrefix) {
-				classStart := strings.Index(objectURL, classesPrefix) + len(classesPrefix)
+			if strings.Contains(lowerURL, classesPrefix) {
+				classStart := strings.Index(lowerURL, classesPrefix) + len(classesPrefix)
 				className = objectURL[classStart:includesIdx]
-				includeType = ClassIncludeType(objectURL[includesIdx+len("/includes/"):])
+				includeType = ClassIncludeType(lowerURL[includesIdx+len("/includes/"):])
 				parentClassURL = objectURL[:includesIdx]
 			}
 		}
@@ -232,7 +243,7 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	// 1. Get current source
 	// For class includes, the source is accessed directly without /source/main suffix
 	sourceURL := objectURL
-	if !isClassInclude && !strings.HasSuffix(sourceURL, "/source/main") {
+	if !isClassInclude && !strings.HasSuffix(lowerURL, "/source/main") {
 		sourceURL = objectURL + "/source/main"
 	}
 
@@ -364,12 +375,19 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 				return result, nil
 			}
 
-			if len(warnings) > 0 && !opts.IgnoreWarnings {
-				// Block on warnings unless ignore_warnings is set
-				result.SyntaxErrors = warnings
-				result.Message = fmt.Sprintf("Edit has %d syntax warning(s). Use ignore_warnings=true to proceed. Changes NOT saved.", len(warnings))
-				return result, nil
-			}
+			// Warnings do not block. They used to, unless the caller passed
+			// ignore_warnings on that call — which made vsp stricter than
+			// Eclipse ADT, where a warning is shown and the save proceeds.
+			//
+			// Blocking added no information: the warnings are in
+			// result.SyntaxWarnings either way, so a caller who wants to act on
+			// them can, and one who does not would not have read the refusal
+			// either. What it added was a refused write and a parameter the
+			// caller had to know to pass on every single call.
+			//
+			// Errors still block, above. That distinction is the whole point:
+			// an error means the object would not compile, a warning means
+			// somebody should look.
 		}
 	}
 
@@ -378,26 +396,47 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	if isClassInclude && parentClassURL != "" {
 		lockURL = parentClassURL
 	}
-	lockResult, err := c.LockObject(ctx, lockURL, "MODIFY")
+	trPlan := c.planTransport(ctx, opts.Transport, lockURL, "")
+	lockResult, err := c.LockObject(ctx, lockURL, "MODIFY", trPlan.lockCorrNr(opts.Transport))
 	if err != nil {
 		result.Message = fmt.Sprintf("Failed to lock object: %v", err)
 		return result, nil
 	}
 
-	// Ensure unlock
+	// Ensure unlock. Detached from ctx's cancellation and given its own
+	// deadline (issue #91/#166) — a failure that cancelled ctx would
+	// otherwise never send the compensating UNLOCK at all.
 	unlocked := false
+	// unlockRetried marks a failed unlock after the write: the release below
+	// is then its retry, on a context detached from ctx (an expired call
+	// deadline fails the first UNLOCK before it leaves the process).
+	unlockRetried := false
 	defer func() {
 		if !unlocked {
-			_ = c.UnlockObject(ctx, lockURL, lockResult.LockHandle)
+			if unlockErr := c.releaseLockAfterFailure(ctx, lockURL, lockResult.LockHandle); unlockErr != nil {
+				result.Message = fmt.Sprintf("%s — %s", result.Message, strandedLockAdvice(lockURL, unlockErr))
+			} else if unlockRetried && result != nil {
+				result.Message += " — the lock was released on a retry"
+			}
 		}
 	}()
+
+	// Reuse the request the object is already bound to when the caller supplied no
+	// transport, so an already-captured object is not rejected with a spurious 409
+	// (issue #144). Re-checks transportable-edit policy on the resolved request.
+	tr, trNote, err := c.resolveWriteTransportFor(trPlan, opts.Transport, lockResult.CorrNr, "EditSource")
+	if err != nil {
+		result.Message = fmt.Sprintf("Transportable-edit check failed: %v", err)
+		return result, nil
+	}
+	result.Transport, result.TransportNote = tr, trNote
 
 	// 6. Update source
 	if isClassInclude && className != "" {
 		// Use UpdateClassInclude for class includes
-		err = c.UpdateClassInclude(ctx, className, includeType, newSource, lockResult.LockHandle, opts.Transport)
+		err = c.UpdateClassInclude(ctx, className, includeType, newSource, lockResult.LockHandle, tr)
 	} else {
-		err = c.UpdateSource(ctx, sourceURL, newSource, lockResult.LockHandle, opts.Transport)
+		err = c.UpdateSource(ctx, sourceURL, newSource, lockResult.LockHandle, tr)
 	}
 	if err != nil {
 		result.Message = fmt.Sprintf("Failed to update source: %v", err)
@@ -406,7 +445,12 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 
 	// 7. Unlock
 	err = c.UnlockObject(ctx, lockURL, lockResult.LockHandle)
-	unlocked = true
+	if err == nil {
+		unlocked = true
+	} else {
+		// Left to the deferred release, which retries detached from ctx.
+		unlockRetried = true
+	}
 	if err != nil {
 		result.Message = fmt.Sprintf("Source updated but unlock failed: %v", err)
 		return result, nil
@@ -425,14 +469,55 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		return result, nil
 	}
 	result.Activation = activation
+	if !activation.Success {
+		// The write went through, the activation did not: say so instead of
+		// reporting an activated object that is still inactive.
+		result.Message = fmt.Sprintf("Source updated but activation failed: %s",
+			strings.Join(activation.ProblemLines(), "; "))
+		return result, nil
+	}
+	if opts.ExpectedSourceHash != "" {
+		result.TargetSourceHash = SourceHash(newSource)
+		resp, verifyErr := c.transport.Request(ctx, sourceURL, &RequestOptions{
+			Method: "GET", Accept: "text/plain",
+		})
+		if verifyErr != nil {
+			result.Message = fmt.Sprintf("Source was written and activated, but post-write verification could not read it: %v. Do not retry blindly.", verifyErr)
+			return result, nil
+		}
+		result.VerifiedSourceHash = SourceHash(string(resp.Body))
+		if result.VerifiedSourceHash != result.TargetSourceHash {
+			result.Message = fmt.Sprintf("Source was written and activated, but post-write verification differs (target %s, actual %s). Do not retry blindly.", result.TargetSourceHash, result.VerifiedSourceHash)
+			return result, nil
+		}
+	}
 
 	result.Success = true
+	// Warnings no longer stop the write, so the message has to carry them —
+	// otherwise the only trace is a field the caller may not read, and a
+	// warning nobody sees is the thing the old block was trying to prevent.
+	warned := ""
+	if n := len(result.SyntaxWarnings); n > 0 {
+		warned = fmt.Sprintf(" (%d syntax warning(s): see syntaxWarnings)", n)
+	}
 	if opts.Method != "" {
-		result.Message = fmt.Sprintf("Successfully edited method %s and activated %s", opts.Method, result.ObjectName)
+		result.Message = fmt.Sprintf("Successfully edited method %s and activated %s%s", opts.Method, result.ObjectName, warned)
 	} else if opts.ReplaceAll {
-		result.Message = fmt.Sprintf("Successfully replaced %d occurrences and activated %s", result.MatchCount, result.ObjectName)
+		result.Message = fmt.Sprintf("Successfully replaced %d occurrences and activated %s%s", result.MatchCount, result.ObjectName, warned)
 	} else {
-		result.Message = fmt.Sprintf("Successfully edited and activated %s", result.ObjectName)
+		result.Message = fmt.Sprintf("Successfully edited and activated %s%s", result.ObjectName, warned)
 	}
 	return result, nil
+}
+
+// lowerASCII lowercases A-Z only. Unlike strings.ToLower it never changes the
+// byte length, so an index found in the result is valid in the input.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
