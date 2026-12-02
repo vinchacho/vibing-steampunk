@@ -226,13 +226,19 @@ func (s *Server) editSource(ctx context.Context, request mcp.CallToolRequest) (*
 		return newToolResultError("object_url is required"), nil
 	}
 
-	oldString, ok := request.GetArguments()["old_string"].(string)
-	if !ok || oldString == "" {
-		return newToolResultError("old_string is required"), nil
+	args := request.GetArguments()
+	edits, err := parseEditPairs(args["edits"])
+	if err != nil {
+		return newToolResultError(err.Error()), nil
 	}
-
-	newString, ok := request.GetArguments()["new_string"].(string)
-	if !ok {
+	oldString, _ := args["old_string"].(string)
+	newString, hasNew := args["new_string"].(string)
+	switch {
+	case len(edits) > 0 && (oldString != "" || hasNew):
+		return newToolResultError("give either edits or old_string/new_string, not both"), nil
+	case len(edits) == 0 && oldString == "":
+		return newToolResultError("old_string is required"), nil
+	case len(edits) == 0 && !hasNew:
 		return newToolResultError("new_string is required"), nil
 	}
 
@@ -278,6 +284,7 @@ func (s *Server) editSource(ctx context.Context, request mcp.CallToolRequest) (*
 		Method:             method,
 		Transport:          transport,
 		ExpectedSourceHash: expectedSourceHash,
+		Edits:              edits,
 	}
 
 	result, err := s.adtClient.EditSourceWithOptions(ctx, objectURL, oldString, newString, opts)
@@ -287,4 +294,37 @@ func (s *Server) editSource(ctx context.Context, request mcp.CallToolRequest) (*
 
 	output, _ := json.MarshalIndent(result, "", "  ")
 	return mcp.NewToolResultText(string(output)), nil
+}
+
+// parseEditPairs reads EditSource's edits argument: [{old_string, new_string,
+// replace_all}]. Absent or empty means the single-pair form.
+func parseEditPairs(raw any) ([]adt.EditPair, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("edits must be an array of {old_string, new_string, replace_all}")
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	pairs := make([]adt.EditPair, 0, len(items))
+	for i, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("edits[%d] must be an object with old_string and new_string", i)
+		}
+		oldS, _ := m["old_string"].(string)
+		newS, ok := m["new_string"].(string)
+		if !ok {
+			return nil, fmt.Errorf("edits[%d].new_string is required", i)
+		}
+		all, _ := m["replace_all"].(bool)
+		pairs = append(pairs, adt.EditPair{OldString: oldS, NewString: newS, ReplaceAll: all})
+	}
+	if err := adt.ValidateEditPairs(pairs); err != nil {
+		return nil, err
+	}
+	return pairs, nil
 }
