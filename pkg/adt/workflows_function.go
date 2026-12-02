@@ -316,6 +316,9 @@ func (c *Client) CreateFunctionModule(ctx context.Context, opts CreateFunctionMo
 	// moments ago may not be in the search index yet, and the lookup would sit
 	// inside writeFunctionModule's lock window (issue #91).
 	ctx = withMutationPackageChecked(ctx, result.ObjectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	processingType := ""
 	if opts.RFCEnabled {

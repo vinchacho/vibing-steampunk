@@ -48,3 +48,11 @@ Writes, EDITSOURCE and the activations take "timeout" in seconds for the whole c
 Service binding:
   SAP(action="edit", target="PUBLISH_SERVICE", params={"service_name": "ZSB_TEST"})
   SAP(action="edit", target="UNPUBLISH_SERVICE", params={"service_name": "ZSB_TEST"})
+
+Impact gate (with --impact-gate block):
+  A refused write says "IMPACT GATE" and carries a token (impact-confirm-...).
+  Review the cited callers, then retry the identical call with the token:
+  SAP(action="edit", target="PROG ZREPORT", params={"source": "...", "confirm": "impact-confirm-..."})
+  params.confirm is accepted by every gated write action, not just edit:
+  delete, rename, deploy_from_file, deploy_zip, class-include edits
+  (CLAS_INCLUDE), and write_program/write_class all take it the same way.

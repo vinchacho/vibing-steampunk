@@ -30,6 +30,10 @@ type Client struct {
 	// Transport request SAP named in each LOCK response, by lock handle (see
 	// effectiveLockTransport). Forgotten when the lock closes.
 	lockTransports sync.Map // map[lockHandle]corrNr
+
+	// Impact-gate confirmation tokens (see impact_confirm.go). Process
+	// lifetime only — a restart invalidates them, like the lock window.
+	impactTokens impactTokenStore
 }
 
 // NewClient creates a new ADT client with the given configuration.

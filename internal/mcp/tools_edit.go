@@ -40,6 +40,7 @@ func (s *Server) registerClassIncludeTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("UpdateClassInclude") {
 		s.mcpServer.AddTool(mcp.NewTool("UpdateClassInclude",
+			confirmParam(),
 			mcp.WithDescription("Update source code of a class include (requires lock on parent class)"),
 			mcp.WithString("class_name",
 				mcp.Required(),
@@ -93,6 +94,7 @@ func (s *Server) registerClassIncludeTools(shouldRegister func(string) bool) {
 func (s *Server) registerFileTools(shouldRegister func(string) bool) {
 	if shouldRegister("DeployFromFile") {
 		s.mcpServer.AddTool(mcp.NewTool("DeployFromFile",
+			confirmParam(),
 			mcp.WithDescription("✅ RECOMMENDED - Smart deploy from file: auto-detects if object exists and creates/updates accordingly. Solves token limit problem for large generated files (ML models, 3948+ lines). Example: DeployFromFile(file_path=\"/path/to/zcl_ml_iris.clas.abap\", package_name=\"$ZAML_IRIS\") deploys any size file. Workflow: Parse → Check existence → Create or Update → Lock → SyntaxCheck → Write → Unlock → Activate. Supports .clas.abap (and its .clas.testclasses/.locals_def/.locals_imp/.macros.abap includes), .prog.abap, .incl.abap, .intf.abap, .fugr.abap, function modules as {group}.fugr.{module}.abap (abapGit) or {group}.fugr.{module}.func.abap, and the RAP suffixes. A typed file deploys to the object in its file name (# for /), never the one in its content; a file whose main statement names another object is refused. A .prog.abap whose sibling .prog.xml says SUBC I is that include. A plain {name}.abap is typed from its first statement only when that statement names {name}; otherwise it is refused (or read as an include when no REPORT/CLASS/INTERFACE/FUNCTION statement opens it). Use this for all file-based deployments."),
 			mcp.WithString("file_path",
 				mcp.Required(),
@@ -141,6 +143,7 @@ func (s *Server) registerFileTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("RenameObject") {
 		s.mcpServer.AddTool(mcp.NewTool("RenameObject",
+			confirmParam(),
 			mcp.WithDescription("Rename ABAP object by creating copy with new name and deleting old one. Useful for fixing naming conventions. Workflow: GetSource → Replace names → CreateNew → ActivateNew → DeleteOld"),
 			mcp.WithString("objType",
 				mcp.Required(),
@@ -169,6 +172,7 @@ func (s *Server) registerFileTools(shouldRegister func(string) bool) {
 func (s *Server) registerEditTools(shouldRegister func(string) bool) {
 	if shouldRegister("EditSource") {
 		s.mcpServer.AddTool(mcp.NewTool("EditSource",
+			confirmParam(),
 			mcp.WithDescription("Surgical string replacement on ABAP source code. Matches the Edit tool pattern for local files. Workflow: GetSource → FindReplace → SyntaxCheck → Lock → Update → Unlock → Activate. Example: EditSource(object_url=\"/sap/bc/adt/programs/programs/ZTEST\", old_string=\"METHOD foo.\\n  ENDMETHOD.\", new_string=\"METHOD foo.\\n  rv_result = 42.\\n  ENDMETHOD.\", replace_all=false, syntax_check=true). Requires unique match if replace_all=false. Use this for incremental edits between syntax checks - no need to download/upload full source!"),
 			mcp.WithString("object_url",
 				mcp.Required(),

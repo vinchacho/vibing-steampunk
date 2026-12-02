@@ -41,6 +41,7 @@ func (s *Server) routeWorkflowAction(ctx context.Context, action, objectType, ob
 // --- Workflow Handlers ---
 
 func (s *Server) handleWriteProgram(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	programName, ok := request.GetArguments()["program_name"].(string)
 	if !ok || programName == "" {
 		return newToolResultError("program_name is required"), nil
@@ -67,6 +68,7 @@ func (s *Server) handleWriteProgram(ctx context.Context, request mcp.CallToolReq
 }
 
 func (s *Server) handleWriteClass(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	className, ok := request.GetArguments()["class_name"].(string)
 	if !ok || className == "" {
 		return newToolResultError("class_name is required"), nil

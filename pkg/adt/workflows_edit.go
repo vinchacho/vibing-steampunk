@@ -23,6 +23,7 @@ type EditSourceResult struct {
 	SyntaxErrors       []string          `json:"syntaxErrors,omitempty"`
 	SyntaxWarnings     []string          `json:"syntaxWarnings,omitempty"`
 	Activation         *ActivationResult `json:"activation,omitempty"`
+	Impact             *ImpactSummary    `json:"impact,omitempty"`
 	ExpectedSourceHash string            `json:"expectedSourceHash,omitempty"`
 	TargetSourceHash   string            `json:"targetSourceHash,omitempty"`
 	VerifiedSourceHash string            `json:"verifiedSourceHash,omitempty"`
@@ -164,6 +165,19 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	}
 	ctx = withExpectedSourceHash(ctx, opts.ExpectedSourceHash)
 
+	// Advisory blast radius: computed once, before the policy gate and lock
+	// acquisition (never between LOCK and PUT). EditSource always targets an
+	// existing object, so there is no create-path exemption here. Skipped
+	// when the local op-type policy would refuse the write anyway (e.g.
+	// read-only mode): checkSafety is local and idempotent, and the gate
+	// below re-runs the same OpUpdate/"EditSource" check to produce the
+	// refusal error.
+	var impact *ImpactSummary
+	if impactGateActive(&c.config.Safety) && c.checkSafety(OpUpdate, "EditSource") == nil {
+		impact = c.computeURLWriteImpact(ctx, objectURL)
+		ctx = withImpactComputed(ctx, impact, OpUpdate, objectURL)
+	}
+
 	// Unified mutation policy gate (op type + package + transport). The mark
 	// on the returned context stops the identical package resolve running a
 	// second time from inside the lock window, where it would retire the
@@ -186,6 +200,7 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		ObjectURL:          objectURL,
 		OldString:          oldString,
 		NewString:          newString,
+		Impact:             impact,
 		ExpectedSourceHash: opts.ExpectedSourceHash,
 	}
 

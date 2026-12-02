@@ -152,6 +152,24 @@ func (c *Client) UpdateClassInclude(ctx context.Context, className string, inclu
 	sourceURL := GetClassIncludeSourceURL(className, includeType)
 	transport = c.effectiveLockTransport(lockHandle, transport)
 
+	// Primitive-level block enforcement (Task 8c) — exact mirror of the
+	// UpdateSource guard above (see its comment for the advise asymmetry,
+	// the create-fill exemption, the LOCK→PUT timing note, and the
+	// confirm-retry recomputation note). UpdateClassInclude issues its own
+	// PUT and is reachable markerless via the expert UpdateClassInclude
+	// tool, the hyperfocused routeClassIncludeAction, and UpdateFromFile's
+	// class-include branch. The identity machinery works unchanged:
+	// canonicalizeObjectURL maps the include URL to the parent class, so
+	// EditSource's include path (which stashes (OpUpdate, includeURL))
+	// origin-matches and honors its confirmed marker, while WriteSource's
+	// TestSource path skips on op mismatch.
+	if c.config.Safety.ImpactGate == ImpactGateBlock &&
+		impactMarkerFromContext(ctx) == nil &&
+		!impactCreateFillExempt(ctx) &&
+		c.checkSafety(OpUpdate, "UpdateClassInclude") == nil {
+		ctx = withImpactComputed(ctx, c.computeURLWriteImpact(ctx, sourceURL), OpUpdate, sourceURL)
+	}
+
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{
 		Op:         OpUpdate,

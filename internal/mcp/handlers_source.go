@@ -83,6 +83,10 @@ func (s *Server) routeSourceAction(ctx context.Context, action, objectType, obje
 				if v := getStringParam(params, "expected_source_hash"); v != "" {
 					args["expected_source_hash"] = v
 				}
+				// Impact gate (fork): the token from a blocked attempt.
+				if v := getStringParam(params, "confirm"); v != "" {
+					args["confirm"] = v
+				}
 				// CLAS only: the include to write instead of the main source.
 				// Forwarded, never dropped, so WriteSource can route it or
 				// refuse it (#242).
@@ -154,6 +158,7 @@ func (s *Server) registerGetSource() {
 // registerWriteSource registers the unified WriteSource tool
 func (s *Server) registerWriteSource() {
 	s.mcpServer.AddTool(mcp.NewTool("WriteSource",
+		confirmParam(),
 		mcp.WithDescription("Unified tool for writing ABAP source code with automatic create/update detection. Supports PROG, CLAS, INTF, INCL, and RAP types (DDLS, BDEF, SRVD)."),
 		mcp.WithString("object_type",
 			mcp.Required(),
@@ -309,6 +314,7 @@ func (s *Server) handleGetSource(ctx context.Context, request mcp.CallToolReques
 // client's 60s per-request timeout, and the call's budget (params.timeout or
 // --call-timeout) is what bounds them instead.
 func (s *Server) handleWriteSource(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	return s.longCall(ctx, request, "WriteSource", s.writeSource)
 }
 
@@ -430,6 +436,7 @@ func (s *Server) registerGrepPackages() {
 // registerImportFromFile registers the ImportFromFile tool (alias for DeployFromFile)
 func (s *Server) registerImportFromFile() {
 	s.mcpServer.AddTool(mcp.NewTool("ImportFromFile",
+		confirmParam(),
 		mcp.WithDescription("Import ABAP object from local file into SAP system. Auto-detects object type from file extension, creates or updates, activates. Supports: programs, includes, classes (with includes), interfaces, function groups/modules, CDS views (DDLS), behavior definitions (BDEF), service definitions (SRVD). For class includes (.clas.testclasses.abap, .clas.locals_def.abap, etc.), the parent class must exist."),
 		mcp.WithString("file_path",
 			mcp.Required(),

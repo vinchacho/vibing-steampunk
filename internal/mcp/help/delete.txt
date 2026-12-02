@@ -14,6 +14,8 @@ it after the DELETE. A handle carried over from an earlier edit target="LOCK"
 is still accepted, but the session it belongs to may be gone by then (#169).
 --read-only refuses every delete; --allowed-packages must allow the object's
 package; a transportable object needs "transport" and --allow-transportable-edits.
+With --impact-gate block, a refused delete carries a token (impact-confirm-...):
+retry the identical call with params={..., "confirm": "impact-confirm-..."}.
 
 UI5 (BSP) repository:
   SAP(action="delete", target="UI5_FILE", params={"app_name": "ZDEMO_APP", "file_path": "/webapp/demo.js"})

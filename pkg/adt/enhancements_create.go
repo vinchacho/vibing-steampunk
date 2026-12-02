@@ -222,6 +222,9 @@ func (c *Client) writeEnhancementSource(ctx context.Context, enhoURL, source, tr
 		}
 	}
 	ctx = withMutationPackageChecked(ctx, enhoURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 	lock, err := c.LockObject(ctx, enhoURL, "MODIFY", transport)
 	if err != nil {
 		return fmt.Errorf("locking it to write the code failed: %w", err)

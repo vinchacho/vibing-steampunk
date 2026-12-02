@@ -225,6 +225,7 @@ type WriteSourceResult struct {
 	SyntaxErrors       []SyntaxCheckResult `json:"syntaxErrors,omitempty"`
 	Activation         *ActivationResult   `json:"activation,omitempty"`
 	TestResults        *UnitTestResult     `json:"testResults,omitempty"` // For CLAS with TestSource
+	Impact             *ImpactSummary      `json:"impact,omitempty"`
 	ExpectedSourceHash string              `json:"expectedSourceHash,omitempty"`
 	TargetSourceHash   string              `json:"targetSourceHash,omitempty"`
 	VerifiedSourceHash string              `json:"verifiedSourceHash,omitempty"`
@@ -480,6 +481,16 @@ func (c *Client) WriteSource(ctx context.Context, objectType, name, source strin
 		// lower-level writer from repeating that stateless lookup in its lock
 		// window (#91/#169).
 		objectURL, ok := writeSourceUpdateObjectURL(objectType, name)
+		// Advisory blast radius: computed once per logical write, before the
+		// gate and before any lock, so no stateless call lands between LOCK
+		// and PUT. Update path only: a brand-new object has no callers.
+		// Skipped when the local op-type policy would refuse the write anyway
+		// (checkSafety is local and idempotent; the gate re-runs it).
+		var impact *ImpactSummary
+		if ok && impactGateActive(&c.config.Safety) && c.checkSafety(OpWorkflow, "WriteSource") == nil {
+			impact = c.ComputeWriteImpact(ctx, objectURL, name, objectType, opts.Package)
+			ctx = withImpactComputed(ctx, impact, OpWorkflow, objectURL)
+		}
 		if ok {
 			var err error
 			ctx, err = c.gateAndMark(ctx, MutationContext{
@@ -493,10 +504,17 @@ func (c *Client) WriteSource(ctx context.Context, objectType, name, source strin
 			}
 		}
 		updated, err := c.writeSourceUpdate(ctx, objectType, name, source, opts)
+		if updated != nil {
+			updated.Impact = impact
+		}
 		if err != nil || opts.ExpectedSourceHash == "" || !updated.Success {
 			return updated, err
 		}
-		return c.verifyWriteSourceResult(ctx, updated, source, opts)
+		verified, err := c.verifyWriteSourceResult(ctx, updated, source, opts)
+		if verified != nil {
+			verified.Impact = impact
+		}
+		return verified, err
 	}
 }
 
@@ -566,6 +584,11 @@ func (c *Client) verifyWriteSourceResult(
 
 // writeSourceCreate handles creation workflow
 func (c *Client) writeSourceCreate(ctx context.Context, objectType, name, source string, opts *WriteSourceOptions) (*WriteSourceResult, error) {
+	// Every branch below fills a just-created object (directly or via the
+	// delegated Create*/WriteClass workflows) — exempt the fill writes from
+	// the primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
+
 	result := &WriteSourceResult{
 		ObjectType: objectType,
 		ObjectName: name,

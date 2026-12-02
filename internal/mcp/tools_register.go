@@ -26,6 +26,7 @@ import (
 //   - If tool is explicitly disabled (false), it will NOT be registered
 //   - If tool is explicitly enabled (true), it WILL be registered (overrides focused mode)
 //   - If tool is not in config, mode/disabledGroups rules apply
+
 func (s *Server) registerTools(mode string, disabledGroups string, toolsConfig map[string]bool) {
 	// Hyperfocused mode: the universal tool, and nothing else.
 	if mode == "hyperfocused" {

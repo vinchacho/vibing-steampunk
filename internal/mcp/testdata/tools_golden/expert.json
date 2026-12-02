@@ -1311,6 +1311,10 @@
       "description": "Delete an ABAP object (requires lock)",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "lock_handle": {
             "description": "Optional lock handle. Omit it and this call takes and releases its own lock (#169).",
             "type": "string"
@@ -1369,6 +1373,10 @@
       "description": "✅ RECOMMENDED - Smart deploy from file: auto-detects if object exists and creates/updates accordingly. Solves token limit problem for large generated files (ML models, 3948+ lines). Example: DeployFromFile(file_path=\"/path/to/zcl_ml_iris.clas.abap\", package_name=\"$ZAML_IRIS\") deploys any size file. Workflow: Parse → Check existence → Create or Update → Lock → SyntaxCheck → Write → Unlock → Activate. Supports .clas.abap (and its .clas.testclasses/.locals_def/.locals_imp/.macros.abap includes), .prog.abap, .incl.abap, .intf.abap, .fugr.abap, function modules as {group}.fugr.{module}.abap (abapGit) or {group}.fugr.{module}.func.abap, and the RAP suffixes. A typed file deploys to the object in its file name (# for /), never the one in its content; a file whose main statement names another object is refused. A .prog.abap whose sibling .prog.xml says SUBC I is that include. A plain {name}.abap is typed from its first statement only when that statement names {name}; otherwise it is refused (or read as an include when no REPORT/CLASS/INTERFACE/FUNCTION statement opens it). Use this for all file-based deployments.",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). Refuse an existing-object deployment if SAP source has changed.",
             "type": "string"
@@ -1411,6 +1419,10 @@
       "description": "Deploy objects from an embedded abapGit-format ZIP to a SAP package. Uses ADT native deployment (PROG, CLAS, INTF, DDLS, BDEF, SRVD). For full 158 object type support, install ZADT_VSP first.",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "dry_run": {
             "description": "Show deployment plan without deploying (default: false)",
             "type": "boolean"
@@ -1460,6 +1472,10 @@
           "case_insensitive": {
             "description": "If true, ignore case when matching old_string. Useful for renaming variables regardless of case. Default: false",
             "type": "boolean"
+          },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
           },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). After locking, refuse the edit if SAP source has changed.",
@@ -3456,6 +3472,10 @@
       "description": "Import ABAP object from local file into SAP system. Auto-detects object type from file extension, creates or updates, activates. Supports: programs, includes, classes (with includes), interfaces, function groups/modules, CDS views (DDLS), behavior definitions (BDEF), service definitions (SRVD). For class includes (.clas.testclasses.abap, .clas.locals_def.abap, etc.), the parent class must exist.",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). Refuse an existing-object import if SAP source has changed.",
             "type": "string"
@@ -3500,6 +3520,10 @@
           "check_only": {
             "description": "Only check prerequisites without deploying (default: false)",
             "type": "boolean"
+          },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
           },
           "package": {
             "description": "Target package name (default: $ZADT_VSP). Must be local package starting with $.",
@@ -3900,6 +3924,10 @@
       "description": "Rename ABAP object by creating copy with new name and deleting old one. Useful for fixing naming conventions. Workflow: GetSource → Replace names → CreateNew → ActivateNew → DeleteOld",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "newName": {
             "description": "New object name",
             "type": "string"
@@ -4688,6 +4716,10 @@
             "description": "Name of the ABAP class",
             "type": "string"
           },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "include_type": {
             "description": "Include type: main, definitions, implementations, macros, testclasses",
             "type": "string"
@@ -4727,6 +4759,10 @@
       "description": "Write source code to an ABAP object (requires lock)",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "lock_handle": {
             "description": "Optional lock handle. Omit it and this call takes and releases its own lock (#169).",
             "type": "string"
@@ -4767,6 +4803,10 @@
         "properties": {
           "class_name": {
             "description": "Name of the ABAP class",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
             "type": "string"
           },
           "source": {
@@ -4859,6 +4899,10 @@
       "description": "Update an existing program with syntax check and activation (Lock -\u003e SyntaxCheck -\u003e Update -\u003e Unlock -\u003e Activate)",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "program_name": {
             "description": "Name of the ABAP program",
             "type": "string"
@@ -4893,6 +4937,10 @@
       "description": "Unified tool for writing ABAP source code with automatic create/update detection. Supports PROG, CLAS, INTF, INCL, and RAP types (DDLS, BDEF, SRVD).",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "description": {
             "description": "Object description (required for create mode)",
             "type": "string"

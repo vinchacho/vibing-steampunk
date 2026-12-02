@@ -191,6 +191,9 @@ func (c *Client) ExecuteABAP(ctx context.Context, code string, opts *ExecuteABAP
 	// package again while holding a lock (issue #91). The defer reads this
 	// variable when it runs, so it sees the marked context too.
 	ctx = withMutationPackageChecked(ctx, objectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	// Ensure cleanup on any error (unless KeepProgram is set)
 	defer func() {

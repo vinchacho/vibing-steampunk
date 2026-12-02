@@ -836,6 +836,10 @@
       "description": "Deploy objects from an embedded abapGit-format ZIP to a SAP package. Uses ADT native deployment (PROG, CLAS, INTF, DDLS, BDEF, SRVD). For full 158 object type support, install ZADT_VSP first.",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "dry_run": {
             "description": "Show deployment plan without deploying (default: false)",
             "type": "boolean"
@@ -885,6 +889,10 @@
           "case_insensitive": {
             "description": "If true, ignore case when matching old_string. Useful for renaming variables regardless of case. Default: false",
             "type": "boolean"
+          },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
           },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). After locking, refuse the edit if SAP source has changed.",
@@ -2310,6 +2318,10 @@
       "description": "Import ABAP object from local file into SAP system. Auto-detects object type from file extension, creates or updates, activates. Supports: programs, includes, classes (with includes), interfaces, function groups/modules, CDS views (DDLS), behavior definitions (BDEF), service definitions (SRVD). For class includes (.clas.testclasses.abap, .clas.locals_def.abap, etc.), the parent class must exist.",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). Refuse an existing-object import if SAP source has changed.",
             "type": "string"
@@ -2354,6 +2366,10 @@
           "check_only": {
             "description": "Only check prerequisites without deploying (default: false)",
             "type": "boolean"
+          },
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
           },
           "package": {
             "description": "Target package name (default: $ZADT_VSP). Must be local package starting with $.",
@@ -3097,6 +3113,10 @@
       "description": "Unified tool for writing ABAP source code with automatic create/update detection. Supports PROG, CLAS, INTF, INCL, and RAP types (DDLS, BDEF, SRVD).",
       "inputSchema": {
         "properties": {
+          "confirm": {
+            "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
+            "type": "string"
+          },
           "description": {
             "description": "Object description (required for create mode)",
             "type": "string"

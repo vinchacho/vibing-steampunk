@@ -73,6 +73,10 @@ type systemParams struct {
 	TransportChoice         string
 	BlockFreeSQL            bool
 
+	// Impact gate (fork). Resolved flag > SAP_IMPACT_* > system config.
+	ImpactGate      string
+	ImpactThreshold string
+
 	// Where a request vsp creates is filed: CTS project and transport target.
 	CTSProject      string
 	TransportTarget string
@@ -139,6 +143,10 @@ func resolveSystemParams(cmd *cobra.Command) (*systemParams, error) {
 		if err != nil {
 			return nil, err
 		}
+		impactGate, impactThreshold, err := resolveImpactSettings(cmd, sys.ImpactGate, sys.ImpactThreshold)
+		if err != nil {
+			return nil, err
+		}
 		expect, expectSource := cliExpect(sys.Expect)
 		if expectSource == ".vsp.json" {
 			expectSource = fmt.Sprintf(".vsp.json system %q", effectiveName)
@@ -169,6 +177,8 @@ func resolveSystemParams(cmd *cobra.Command) (*systemParams, error) {
 			CTSProject:              firstNonEmpty(sys.CTSProject, os.Getenv("SAP_CTS_PROJECT")),
 			TransportTarget:         firstNonEmpty(sys.TransportTarget, os.Getenv("SAP_TRANSPORT_TARGET")),
 			BlockFreeSQL:            sys.BlockFreeSQL || envFlag("SAP_BLOCK_FREE_SQL"),
+			ImpactGate:              impactGate,
+			ImpactThreshold:         impactThreshold,
 			Cache:                   sys.Cache,
 			CachePath:               sys.CachePath,
 			Expect:                  expect,
@@ -208,6 +218,10 @@ func resolveSystemParams(cmd *cobra.Command) (*systemParams, error) {
 	if err != nil {
 		return nil, err
 	}
+	impactGate, impactThreshold, err := resolveImpactSettings(cmd, "", "")
+	if err != nil {
+		return nil, err
+	}
 	envExpect, envExpectSource := cliExpect("")
 
 	return &systemParams{
@@ -232,6 +246,8 @@ func resolveSystemParams(cmd *cobra.Command) (*systemParams, error) {
 		CTSProject:              os.Getenv("SAP_CTS_PROJECT"),
 		TransportTarget:         os.Getenv("SAP_TRANSPORT_TARGET"),
 		BlockFreeSQL:            envFlag("SAP_BLOCK_FREE_SQL"),
+		ImpactGate:              impactGate,
+		ImpactThreshold:         impactThreshold,
 		Cache:                   cacheEnabled,
 		CachePath:               cachePath,
 		Expect:                  envExpect,
@@ -394,6 +410,11 @@ func buildClient(params *systemParams) (*adt.Client, error) {
 	}
 	if params.AllowTransportableEdits {
 		safety.AllowTransportableEdits = true
+		restricted = true
+	}
+	if params.ImpactGate == adt.ImpactGateAdvise || params.ImpactGate == adt.ImpactGateBlock {
+		safety.ImpactGate = params.ImpactGate
+		safety.ImpactThreshold = params.ImpactThreshold
 		restricted = true
 	}
 	if restricted {

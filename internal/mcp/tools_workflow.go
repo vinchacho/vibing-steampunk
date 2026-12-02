@@ -10,6 +10,7 @@ import (
 func (s *Server) registerWorkflowTools(shouldRegister func(string) bool) {
 	if shouldRegister("WriteProgram") {
 		s.mcpServer.AddTool(mcp.NewTool("WriteProgram",
+			confirmParam(),
 			mcp.WithDescription("Update an existing program with syntax check and activation (Lock -> SyntaxCheck -> Update -> Unlock -> Activate)"),
 			mcp.WithString("program_name",
 				mcp.Required(),
@@ -27,6 +28,7 @@ func (s *Server) registerWorkflowTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("WriteClass") {
 		s.mcpServer.AddTool(mcp.NewTool("WriteClass",
+			confirmParam(),
 			mcp.WithDescription("Update an existing class with syntax check and activation (Lock -> SyntaxCheck -> Update -> Unlock -> Activate)"),
 			mcp.WithString("class_name",
 				mcp.Required(),

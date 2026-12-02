@@ -10,6 +10,7 @@ import (
 func (s *Server) registerInstallTools(shouldRegister func(string) bool) {
 	if shouldRegister("InstallZADTVSP") {
 		s.mcpServer.AddTool(mcp.NewTool("InstallZADTVSP",
+			confirmParam(),
 			mcp.WithDescription("Deploy ZADT_VSP WebSocket handler to SAP system. Creates package and deploys 6 ABAP objects (interface + 5 classes) that enable WebSocket debugging, RFC calls, and abapGit export. After deployment, manual SAPC and SICF setup is required."),
 			mcp.WithString("package",
 				mcp.Description("Target package name (default: $ZADT_VSP). Must be local package starting with $."),
@@ -31,6 +32,7 @@ func (s *Server) registerInstallTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("DeployZip") {
 		s.mcpServer.AddTool(mcp.NewTool("DeployZip",
+			confirmParam(),
 			mcp.WithDescription("Deploy objects from an embedded abapGit-format ZIP to a SAP package. Uses ADT native deployment (PROG, CLAS, INTF, DDLS, BDEF, SRVD). For full 158 object type support, install ZADT_VSP first."),
 			mcp.WithString("source",
 				mcp.Required(),

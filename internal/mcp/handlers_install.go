@@ -34,6 +34,7 @@ func (s *Server) routeInstallAction(ctx context.Context, action, objectType, obj
 // --- Install Handlers ---
 
 func (s *Server) handleInstallZADTVSP(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	// Parse parameters
 	packageName := "$ZADT_VSP"
 	if pkg, ok := request.GetArguments()["package"].(string); ok && pkg != "" {

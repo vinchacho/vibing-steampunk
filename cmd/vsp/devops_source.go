@@ -119,12 +119,14 @@ func runSourceWrite(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := withWriteBudget(context.Background(), budget)
 	defer cancel()
+	ctx = withConfirmImpact(ctx, cmd)
 	result, err := client.WriteSource(ctx, objType, name, string(source), &adt.WriteSourceOptions{
 		Transport: transport,
 	})
 	if err != nil {
 		return fmt.Errorf("write failed: %w", err)
 	}
+	printImpactLine(result.Impact)
 
 	if result.Success {
 		fmt.Fprintf(os.Stderr, "%s %s %s\n", result.Mode, result.ObjectType, result.ObjectName)
@@ -179,6 +181,7 @@ func runSourceEdit(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := withWriteBudget(context.Background(), budget)
 	defer cancel()
+	ctx = withConfirmImpact(ctx, cmd)
 	result, err := client.EditSourceWithOptions(ctx, objectURL, oldStr, newStr, &adt.EditSourceOptions{
 		ReplaceAll:  replaceAll,
 		SyntaxCheck: true,
@@ -187,6 +190,7 @@ func runSourceEdit(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("edit failed: %w", err)
 	}
+	printImpactLine(result.Impact)
 
 	if result.Success {
 		fmt.Fprintf(os.Stderr, "Edited %s (%d replacement(s))\n", result.ObjectName, result.MatchCount)
@@ -312,6 +316,7 @@ func init() {
 	// Source write flags
 	sourceWriteCmd.Flags().String("transport", "", "Transport request number")
 	addCallTimeoutFlag(sourceWriteCmd, sourceEditCmd)
+	addConfirmImpactFlag(sourceWriteCmd, sourceEditCmd)
 
 	// Source edit flags
 	sourceEditCmd.Flags().String("old", "", "String to find (required)")

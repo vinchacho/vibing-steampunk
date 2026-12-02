@@ -12,7 +12,7 @@
 |--------|-------|
 | **Latest version** | v2.62.1 (upstream sync baseline, merged 2026-12-02; fork unreleased — no tags published on the fork) |
 | **Modes** | `hyperfocused` (1 universal tool, **default**) · `focused` (98 tools) · `expert` (148 tools); pinned in `internal/mcp/tools_parity_test.go` and enforced against the docs by `docs_parity_test.go` |
-| **Tests** | 2,340 `func Test` functions across 26 packages (incl. 57 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-12-02 |
+| **Tests** | 2,410 `func Test` functions across 26 packages (incl. 59 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-12-02 |
 | **Platforms** | 6 release targets (`make build-all-all`; `build-all` builds 3) |
 | **Reports** | 193 in `reports/` (182 dated `YYYY-MM-DD-NNN-title.md` + 11 reference) |
 | **Sync** | 0 commits behind upstream `oisee/vibing-steampunk` (merged `c10a25c` / v2.62.1 on 2026-12-02) |
@@ -23,8 +23,11 @@
 
 Roadmap and rationale: [reports/2026-07-11-001-improvement-plan-and-landscape.md](reports/2026-07-11-001-improvement-plan-and-landscape.md). Upstream's own board: `agenda/AGENDA.md`.
 
-### 1. Re-port impact-gated writes onto the v2.62 structure
-The fork-only impact gate (`pkg/adt/impact*.go`, `--impact-gate`, confirm tokens) was set aside during the v2.62.1 sync: upstream split `crud.go` into per-domain files and moved tool registration into `tools_<domain>.go`. Restore it from `main@dca8c4d` and rewire. Design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md)
+### 1. Impact gate: live-SAP canary on the v2.62 structure
+The impact gate was re-ported onto upstream's per-domain layout on 2026-12-02 (mock-tested). Two things still need a sandbox run:
+- **Lock-window requests.** In block mode, markerless routes (expert `UpdateSource`/`UpdateClassInclude`, DeployZip phase 2) compute the blast radius at the primitive, between LOCK and PUT. Upstream has since shown (#91, #292) that a stateless request in that window can retire the lock's session (423). Verify on SAP; if it bites, send the impact legs stateful with the lock handle, as `package_guard.go` does for its lookup.
+- **New create-fill paths.** Upstream's DDIC structure, table, ENHO and function-module creates are exempted with `withImpactCreateFill`; confirm none of them also updates pre-existing objects.
+Design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md)
 
 ### 2. Quality foundation
 - Safe-by-default decision: `internal/mcp/server.go` still defaults to `adt.UnrestrictedSafetyConfig()` (the fork's stderr warning ships; flipping is a breaking change)
@@ -109,8 +112,8 @@ SAP_URL=http://host:50000 SAP_USER=user SAP_PASSWORD=pass ./vsp
 | `SAP_TRANSPORT_READ_ONLY` / `--transport-read-only` | Only allow read operations on transports (list, get) |
 | `SAP_ALLOWED_TRANSPORTS` / `--allowed-transports` | Restrict transport operations to specific transports (comma-separated, supports wildcards: "A4HK*") |
 | `SAP_ALLOW_TRANSPORTABLE_EDITS` / `--allow-transportable-edits` | Allow editing objects in transportable packages (default: false) |
-| `SAP_IMPACT_GATE` / `--impact-gate` | *(fork; returns with the impact-gate re-port — not in the v2.62.1 merge build)* Blast-radius gate on writes: `off` (default) · `advise` (attach impact summary to write results) · `block` (additionally refuse high-impact writes until confirmed with the `confirm` token) |
-| `SAP_IMPACT_THRESHOLD` / `--impact-threshold` | *(fork; see above)* Risk tier at which `--impact-gate=block` refuses: `high` (default) · `medium` (also gates unknown risk) |
+| `SAP_IMPACT_GATE` / `--impact-gate` | Blast-radius gate on writes: `off` (default) · `advise` (attach impact summary to write results) · `block` (additionally refuse high-impact writes until confirmed with the `confirm` token) |
+| `SAP_IMPACT_THRESHOLD` / `--impact-threshold` | Risk tier at which `--impact-gate=block` refuses: `high` (default) · `medium` (also gates unknown risk) |
 | **Feature Configuration (Safety Network)** | |
 | `SAP_FEATURE_HANA` / `--feature-hana` | HANA database detection: auto, on, off (default: auto) |
 | `SAP_FEATURE_ABAPGIT` / `--feature-abapgit` | abapGit integration: auto, on, off (default: auto) |
@@ -331,15 +334,16 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 | `pkg/adt/sso*.go` | Under WSL the browser step must be a Windows process (PRT/WAM); needs `vsp-sso.exe` from `make sso-helper` |
 | ABAP transpilers (ex-`vsp compile`) | Moved to [ABAPiti](https://github.com/oisee/abapiti); fix them there, not here |
 | `docs/cli-agents/*` | Config drift: Codex TOML differs from the Claude/Gemini JSON docs |
-| `pkg/adt/impact*.go` (fork) | Impact gate: set aside in the v2.62.1 sync, being re-ported. Enforce at the primitive (`UpdateSource`, class-include write), not only at the MCP handler |
+| `pkg/adt/impact*.go`, `mutation_gate.go` step 4 (fork) | Impact gate. Enforced at the primitive (`UpdateSource`, `UpdateClassInclude`, delete gates), not only at handlers. Every new create-then-fill workflow upstream adds needs `withImpactCreateFill` after its create marker, or block mode can strand a half-created object |
+| `effectiveLockTransport` (fork, `lock_window.go`) | A raw write under a lock SAP bound to a request is judged and sent with that request. Upstream does this only in the workflows (`resolveWriteTransport`); keep the primitive-level carry-over on every sync |
 
 ## Feature Status
 
 | Area | Status |
 |------|--------|
-| Impact-gated writes | 🚧 Re-port in progress after the v2.62.1 sync (was: ✅ merged — blast-radius summary on update/edit/delete/rename (impact block: callers, packages, transport recency, risk tier, agent advice), opt-in block gate with confirm tokens; SAP_IMPACT_GATE/SAP_IMPACT_THRESHOLD (see flags table); integration coverage in pkg/adt/integration_impact_test.go; design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md)) |
+| Impact-gated writes | ✅ Re-ported onto v2.62.1 on 2026-12-02 (fork-only; 12 gated tools, `InstallDummyTest` was removed upstream; `.vsp.json` `impact_gate`/`impact_threshold` per system) — blast-radius summary on update/edit/delete/rename (impact block: callers, packages, transport recency, risk tier, agent advice), opt-in block gate with confirm tokens; SAP_IMPACT_GATE/SAP_IMPACT_THRESHOLD (see flags table); integration coverage in pkg/adt/integration_impact_test.go; design: [docs/plans/2026-08-15-impact-gated-writes-design.md](docs/plans/2026-08-15-impact-gated-writes-design.md) |
 | ActivateMultiple | ✅ Batch activation in one ADT request with mutual-dependency resolution (Eclipse parity); `ActivatePackage` rewired to use it; hyperfocused route `ACTIVATE_MULTI` (upstream PR #150; now via the v2.62.1 sync) |
-| Write-safety & session hardening | ✅ Upstream PR #156 cherry-picked 2026-08-15: CSRF fetch stays in the stateful session (supersedes #120/#125), logical `Success=false` fails closed across ExecuteABAP/copy/deploy/rename/DSL/MCP WriteSource, persistent CLI safety flags, installer verification, per-system safety fields; audit: [reports/2026-08-15-002-upstream-vsp-bug-audit.md](reports/2026-08-15-002-upstream-vsp-bug-audit.md) — mocks-verified, live sandbox canary pending |
+| Write-safety & session hardening | ✅ The 2026-08-15 audit fixes (PR #156 era) are now mostly upstream's own: Augusto42's fail-closed, copy, install and Lua fixes landed upstream on 2026-09-02, alongside upstream's CSRF-session, CLI read-only and ExecuteABAP work. The fork adds two fixes upstream lacks: lock-correlated transport carry-over at the write primitives, and rename writing to the new object's `/source/main`. Regression tests: `pkg/adt/write_safety_regression_test.go`. Audit: [reports/2026-08-15-002-upstream-vsp-bug-audit.md](reports/2026-08-15-002-upstream-vsp-bug-audit.md) |
 | Claude Code plugin (`plugin/`) | ✅ `vsp-abap-developer` — 21 skills (incl. `bootstrap-system-context` system-profile probe), trigger/scope description formula, Codex manifest; `scripts/validate-skills.py` lints manifests in CI; skills tracked + sanitized as of 2026-08-15 |
 | Transport Changelog (v2.39.0) | ✅ `vsp changelog` / `vsp changes` — E070/E070A/E07T-driven package & CR-level change correlation |
 | `cr-config-audit` | ✅ v2a.1 — value-level literal match, L2 SQLite cache, 1-hop transitive reach, DDIC delivery-class filter |

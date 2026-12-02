@@ -102,6 +102,9 @@ func (c *Client) CreateFromFile(ctx context.Context, filePath, packageName, tran
 	// again — which it would do from inside the lock, ending the session the
 	// lock handle belongs to (issue #91).
 	ctx = withMutationPackageChecked(ctx, objectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	// 5. Syntax check, before the lock and deliberately so. A syntax check does
 	// not need one, and it is a *stateless* request: sent while a lock is held it

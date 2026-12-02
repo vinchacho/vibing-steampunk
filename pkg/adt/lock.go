@@ -243,6 +243,48 @@ func (c *Client) UnlockObject(ctx context.Context, objectURL string, lockHandle 
 func (c *Client) UpdateSource(ctx context.Context, objectSourceURL string, source string, lockHandle string, transport string) error {
 	transport = c.effectiveLockTransport(lockHandle, transport)
 
+	// Primitive-level block enforcement (Task 8b). The outer write workflows
+	// (WriteSource, EditSource, RenameObject, DeleteObjectWithResult) stash an
+	// impact marker in ctx before their own gates, but UpdateSource is also
+	// reachable without one — the expert UpdateSource tool, the hyperfocused
+	// UPDATE_SOURCE route, DeployZip phase 2, Create/Update/DeployFromFile,
+	// dsl.Import, and WriteProgram/WriteClass all funnel here directly. In
+	// block mode, compute the blast radius at the primitive when nothing
+	// upstream did, so checkImpactGate below evaluates normally: a block
+	// propagates an *ImpactBlockedError through every wrapper, and a retry
+	// carrying WithImpactConfirm consumes the token at this same gate.
+	//
+	// Deliberately BLOCK MODE ONLY — advise mode does NOT compute here. The
+	// asymmetry: an advisory summary needs a result struct to attach to, and
+	// this primitive returns only an error, so advisory coverage stays at the
+	// four workflow sites that own result structs. The checkSafety pre-guard
+	// preserves the no-impact-traffic-on-refused-writes invariant (it is
+	// local and idempotent; checkMutation below re-runs the same
+	// OpUpdate/"UpdateSource" check to produce the refusal error).
+	//
+	// Create-fill exemption: the source-fill step of a just-created object
+	// (marked via withImpactCreateFill) skips the guard entirely — see the
+	// marker's doc comment in mutation_gate.go.
+	//
+	// Timing note: for markerless block-mode routes this computation inserts
+	// up to 3 stateless requests (usageReferences + E071/E070 RunQuery)
+	// between the caller's LOCK and the PUT. Precedent: the AllowedPackages
+	// SearchObject lookup already lands in the same window. Watch in
+	// integration for lock-session sensitivity.
+	//
+	// Confirm-retry note: on a retry carrying WithImpactConfirm the blast
+	// radius is recomputed here BEFORE the token is consumed at the gate. If
+	// the recomputed risk has dropped below the threshold, the gate no longer
+	// blocks, the token is never consumed, and it simply ages out —
+	// intentional (the token authorizes a risk level, not a bypass); do not
+	// "optimize" the recomputation away.
+	if c.config.Safety.ImpactGate == ImpactGateBlock &&
+		impactMarkerFromContext(ctx) == nil &&
+		!impactCreateFillExempt(ctx) &&
+		c.checkSafety(OpUpdate, "UpdateSource") == nil {
+		ctx = withImpactComputed(ctx, c.computeURLWriteImpact(ctx, objectSourceURL), OpUpdate, objectSourceURL)
+	}
+
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{
 		Op:         OpUpdate,

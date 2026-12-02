@@ -2283,6 +2283,8 @@ SAP_PASSWORD=secret
 | `--sso-on-expiry` | `SAP_SSO_ON_EXPIRY` | `window` (default) or `error` when a sign-in is due |
 | `--transport-cmd` + `--transport-arg` | `SAP_TRANSPORT_CMD` (JSON array) | Helper process that carries every ADT request over stdin/stdout and authenticates itself (see "Transport command") |
 | `--insecure` | `SAP_INSECURE` | Skip TLS verification. CLI subcommands on a `.vsp.json` system (`-s` or `default`) use that system's `insecure` setting instead, for ADT calls and the ZADT_VSP WebSocket alike |
+| `--impact-gate` | `SAP_IMPACT_GATE` | Blast-radius gate on writes: `off` (default), `advise`, `block` |
+| `--impact-threshold` | `SAP_IMPACT_THRESHOLD` | Risk tier at which `block` refuses writes: `high` (default), `medium` |
 | `--terminal-id` | `SAP_TERMINAL_ID` | SAP GUI terminal ID for cross-tool debugging |
 | `--allow-transportable-edits` | `SAP_ALLOW_TRANSPORTABLE_EDITS` | Enable editing transportable objects |
 | `--allowed-transports` | `SAP_ALLOWED_TRANSPORTS` | Whitelist transports (wildcards: `A4HK*`) |

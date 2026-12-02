@@ -92,7 +92,9 @@ Ready-to-use configs for 8 AI agents: docs/cli-agents/`,
 		if cfg.Verbose {
 			adt.SetLogOutput(os.Stderr)
 		}
-		return nil
+		// Impact gate settings are enum-valued: reject a typo at flag parse
+		// for every subcommand instead of silently running unguarded.
+		return validateImpactConfig()
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		if cfg.Verbose && lastClient != nil {
@@ -168,6 +170,8 @@ func init() {
 	// Keep it separate from the other root-only safety flags: moving all of
 	// them would broaden this command-line surface without solving #117.
 	rootCmd.PersistentFlags().BoolVar(&cfg.AllowTransportableEdits, "allow-transportable-edits", false, "Allow editing objects in transportable packages (requires transport parameter)")
+	rootCmd.PersistentFlags().StringVar(&cfg.ImpactGate, "impact-gate", "off", "Blast-radius gate on writes: off, advise (attach impact summary to write results), block (additionally refuse high-impact writes until confirmed)")
+	rootCmd.PersistentFlags().StringVar(&cfg.ImpactThreshold, "impact-threshold", "high", "Risk tier at which --impact-gate=block refuses writes: high (default), medium (also gates unknown risk)")
 	rootCmd.Flags().StringVar(&cfg.CTSProject, "cts-project", "", "CTS project every request vsp creates is filed under, unless the call names one (for systems that require a project)")
 	rootCmd.Flags().StringVar(&cfg.TransportTarget, "transport-target", "", "Transport target of every request vsp creates, unless the call names one")
 	rootCmd.Flags().StringVar(&cfg.TransportChoice, "transport-choice", "auto", "A write with no transport named: auto picks the object's own or an open request of yours that fits (and creates one with --enable-transports); off leaves it to SAP, which generates a request per write")
@@ -228,6 +232,8 @@ func init() {
 	viper.BindPFlag("transport-read-only", rootCmd.Flags().Lookup("transport-read-only"))
 	viper.BindPFlag("allowed-transports", rootCmd.Flags().Lookup("allowed-transports"))
 	viper.BindPFlag("allow-transportable-edits", rootCmd.PersistentFlags().Lookup("allow-transportable-edits"))
+	_ = viper.BindPFlag("impact-gate", rootCmd.PersistentFlags().Lookup("impact-gate"))
+	_ = viper.BindPFlag("impact-threshold", rootCmd.PersistentFlags().Lookup("impact-threshold"))
 	viper.BindPFlag("mode", rootCmd.Flags().Lookup("mode"))
 	viper.BindPFlag("disabled-groups", rootCmd.Flags().Lookup("disabled-groups"))
 	viper.BindPFlag("verbose", rootCmd.PersistentFlags().Lookup("verbose"))
@@ -252,6 +258,9 @@ func init() {
 func runServer(cmd *cobra.Command, args []string) error {
 	// Resolve configuration with priority: flags > env vars > defaults
 	resolveConfig(cmd)
+	if err := validateImpactConfig(); err != nil {
+		return err
+	}
 
 	// -s NAME naming a home-config system with an snc block or a
 	// transport_cmd supplies the logon itself.
@@ -356,6 +365,9 @@ func runServer(cmd *cobra.Command, args []string) error {
 		}
 		if cfg.AllowTransportableEdits {
 			fmt.Fprintf(os.Stderr, "[VERBOSE] Safety: Transportable edits ENABLED (can modify non-local objects)\n")
+		}
+		if cfg.ImpactGate == adt.ImpactGateAdvise || cfg.ImpactGate == adt.ImpactGateBlock {
+			fmt.Fprintf(os.Stderr, "[VERBOSE] Safety: Impact gate %s (threshold: %s)\n", cfg.ImpactGate, cfg.ImpactThreshold)
 		}
 		if !cfg.ReadOnly && !cfg.BlockFreeSQL && cfg.AllowedOps == "" && cfg.DisallowedOps == "" && len(cfg.AllowedPackages) == 0 {
 			fmt.Fprintf(os.Stderr, "[VERBOSE] Safety: UNRESTRICTED (no safety checks active)\n")
@@ -572,6 +584,16 @@ func resolveConfig(cmd *cobra.Command) {
 	}
 	if !cmd.Flags().Changed("allow-transportable-edits") {
 		cfg.AllowTransportableEdits = viper.GetBool("ALLOW_TRANSPORTABLE_EDITS")
+	}
+	if !cmd.Flags().Changed("impact-gate") {
+		if v := viper.GetString("IMPACT_GATE"); v != "" {
+			cfg.ImpactGate = v
+		}
+	}
+	if !cmd.Flags().Changed("impact-threshold") {
+		if v := viper.GetString("IMPACT_THRESHOLD"); v != "" {
+			cfg.ImpactThreshold = v
+		}
 	}
 	// The server's own system in .vsp.json, for its per-system settings.
 	cfg.SystemName = systemName

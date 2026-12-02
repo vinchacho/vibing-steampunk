@@ -154,6 +154,9 @@ func (c *Client) CreateTable(ctx context.Context, opts CreateTableOptions) error
 	// accepted, so UpdateSource does not have to resolve it again from inside
 	// the lock (issue #91).
 	ctx = withMutationPackageChecked(ctx, tableURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	lock, err := c.LockObject(ctx, tableURL, "MODIFY", opts.Transport)
 	if err != nil {

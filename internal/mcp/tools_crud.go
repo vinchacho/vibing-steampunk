@@ -41,6 +41,7 @@ func (s *Server) registerCRUDTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("UpdateSource") {
 		s.mcpServer.AddTool(mcp.NewTool("UpdateSource",
+			confirmParam(),
 			mcp.WithDescription("Write source code to an ABAP object (requires lock)"),
 			mcp.WithString("object_url",
 				mcp.Required(),
@@ -232,6 +233,7 @@ func (s *Server) registerCRUDTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("DeleteObject") {
 		s.mcpServer.AddTool(mcp.NewTool("DeleteObject",
+			confirmParam(),
 			mcp.WithDescription("Delete an ABAP object (requires lock)"),
 			mcp.WithString("object_url",
 				mcp.Required(),

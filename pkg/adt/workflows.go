@@ -373,6 +373,9 @@ func (c *Client) CreateAndActivateProgram(ctx context.Context, programName strin
 	// package is a package the whitelist allows. Record that for the object,
 	// or UpdateSource resolves it again from inside the lock (issue #91).
 	ctx = withMutationPackageChecked(ctx, objectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	// Step 2: Lock
 	lock, err := c.LockObject(ctx, objectURL, "MODIFY", transport)
@@ -470,6 +473,9 @@ func (c *Client) CreateClassWithTests(ctx context.Context, className string, des
 	// UpdateClassInclude — all of which resolve to this class URL) need not
 	// each resolve the package again mid-window (issue #91).
 	ctx = withMutationPackageChecked(ctx, objectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 
 	// Step 2: Lock
 	lock, err := c.LockObject(ctx, objectURL, "MODIFY", transport)

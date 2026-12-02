@@ -130,6 +130,7 @@ func (s *Server) handleUnlockObject(ctx context.Context, request mcp.CallToolReq
 }
 
 func (s *Server) handleUpdateSource(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	objectURL, ok := request.GetArguments()["object_url"].(string)
 	if !ok || objectURL == "" {
 		return newToolResultError("object_url is required"), nil
@@ -630,13 +631,18 @@ func (s *Server) handleDeleteObject(ctx context.Context, request mcp.CallToolReq
 		transport = t
 	}
 
+	// Impact gate (fork): advisory blast radius, and in block mode a refusal
+	// at the delete's own gate until retried with the confirm token.
+	ctx = applyImpactConfirm(ctx, request)
+	ctx, impact := s.adtClient.PrepareDeleteImpact(ctx, objectURL)
+
 	if lockHandle != "" {
 		// A supplied handle was taken in an earlier call, so the caller owns
 		// the lock and its release; that cross-call window is #169.
 		if err := s.adtClient.DeleteObject(ctx, objectURL, lockHandle, transport); err != nil {
 			return newToolResultError(fmt.Sprintf("Failed to delete object: %v", err)), nil
 		}
-		return mcp.NewToolResultText("Object deleted successfully"), nil
+		return deleteResultText(objectURL, "Object deleted successfully", impact), nil
 	}
 
 	// The handler's own lock: DeleteObject's gate runs before the LOCK, since
@@ -650,9 +656,24 @@ func (s *Server) handleDeleteObject(ctx context.Context, request mcp.CallToolReq
 		return newToolResultError(fmt.Sprintf("Failed to delete object: %v", err)), nil
 	}
 	if note != "" {
-		return mcp.NewToolResultText("Object deleted successfully; " + note), nil
+		return deleteResultText(objectURL, "Object deleted successfully; "+note, impact), nil
 	}
-	return mcp.NewToolResultText("Object deleted successfully"), nil
+	return deleteResultText(objectURL, "Object deleted successfully", impact), nil
+}
+
+// deleteResultText keeps the plain message when there is no impact summary,
+// and otherwise returns JSON carrying the summary next to the message.
+func deleteResultText(objectURL, message string, impact *adt.ImpactSummary) *mcp.CallToolResult {
+	if impact == nil {
+		return mcp.NewToolResultText(message)
+	}
+	output, _ := json.MarshalIndent(map[string]any{
+		"success": true,
+		"object":  objectURL,
+		"message": message,
+		"impact":  impact,
+	}, "", "  ")
+	return mcp.NewToolResultText(string(output))
 }
 
 // deleteNameTypes are the target types delete <TYPE> <NAME> resolves to an

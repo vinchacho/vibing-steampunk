@@ -178,6 +178,9 @@ func (c *Client) CreateStructure(ctx context.Context, opts StructureOptions) (*S
 	// The structure was just created in the package the gate accepted, so the
 	// write below does not resolve it again inside the lock (#91).
 	ctx = withMutationPackageChecked(ctx, objectURL)
+	// Fills an object this workflow just created: exempt it from the
+	// primitive impact guards (see withImpactCreateFill).
+	ctx = withImpactCreateFill(ctx)
 	lock, err := c.LockObject(ctx, objectURL, "MODIFY")
 	if err != nil {
 		return res, fmt.Errorf("structure %s created, but locking it failed: %w", opts.Name, err)

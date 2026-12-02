@@ -34,6 +34,7 @@ func (s *Server) routeFileIOAction(ctx context.Context, action, objectType, obje
 // Note: CreateFromFile and UpdateFromFile handlers removed - use DeployFromFile instead
 
 func (s *Server) handleDeployFromFile(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	return s.longCall(ctx, request, "deploy_from_file", s.deployFromFile)
 }
 
@@ -174,6 +175,7 @@ func (s *Server) handleSaveToFile(ctx context.Context, request mcp.CallToolReque
 }
 
 func (s *Server) handleRenameObject(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	objTypeStr, ok := request.GetArguments()["objType"].(string)
 	if !ok || objTypeStr == "" {
 		return newToolResultError("objType is required (e.g., CLAS/OC, PROG/P, INTF/OI, FUGR/F)"), nil
@@ -213,6 +215,7 @@ func (s *Server) handleRenameObject(ctx context.Context, request mcp.CallToolReq
 // handleEditSource is a long call for the same reason as WriteSource: it
 // writes and activates.
 func (s *Server) handleEditSource(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	return s.longCall(ctx, request, "EditSource", s.editSource)
 }
 

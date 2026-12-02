@@ -77,6 +77,7 @@ func (s *Server) handleCreateTestInclude(ctx context.Context, request mcp.CallTo
 }
 
 func (s *Server) handleUpdateClassInclude(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	ctx = applyImpactConfirm(ctx, request)
 	className, ok := request.GetArguments()["class_name"].(string)
 	if !ok || className == "" {
 		return newToolResultError("class_name is required"), nil

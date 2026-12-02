@@ -10,13 +10,82 @@ import (
 
 // --- Delete Object Operations ---
 
+// PrepareDeleteImpact computes the advisory blast radius of deleting objectURL
+// when the impact gate is active, and stashes it on the returned context as
+// the origin marker for (OpDelete, objectURL), so block mode refuses at the
+// delete's own gate — DeleteObject, or DeleteObjectGated's pre-lock gate —
+// until confirmed with a token. Returns ctx unchanged and a nil summary when
+// the gate is off, or when the local op-type policy would refuse the delete
+// anyway (checkSafety is local and idempotent; the gate re-runs it to produce
+// the refusal error).
+func (c *Client) PrepareDeleteImpact(ctx context.Context, objectURL string) (context.Context, *ImpactSummary) {
+	if !impactGateActive(&c.config.Safety) || c.checkSafety(OpDelete, "DeleteObject") != nil {
+		return ctx, nil
+	}
+	impact := c.computeURLWriteImpact(ctx, objectURL)
+	return withImpactComputed(ctx, impact, OpDelete, objectURL), impact
+}
+
 // DeleteObject deletes an ABAP object.
 // objectURL is the ADT URL of the object (e.g., "/sap/bc/adt/programs/programs/ZTEST")
 // lockHandle is required (from LockObject)
 // transport is optional (for transportable objects)
+//
+// Deliberately NOT impact-gated at the primitive (unlike UpdateSource, which
+// stashes its own marker in block mode). DeleteObject's markerless callers
+// are error-recovery/cleanup paths — reconcileFailedCreate, ExecuteABAP's
+// temp-object rollback, and RenameObject step 6 — that delete zombie or
+// just-replaced objects. A block there (e.g. risk "unknown" under threshold
+// "medium" while the where-used service is down) would strand those zombies
+// with no caller positioned to surface the refusal or retry with a token.
+// The user-facing delete entry is DeleteObjectWithResult, which computes and
+// stashes the impact marker so checkImpactGate applies normally.
 func (c *Client) DeleteObject(ctx context.Context, objectURL string, lockHandle string, transport string) error {
 	_, err := c.deleteObject(ctx, objectURL, lockHandle, transport)
 	return err
+}
+
+// DeleteResult is the structured outcome of a delete, carrying the advisory
+// blast-radius summary when the impact gate is active.
+type DeleteResult struct {
+	Success bool           `json:"success"`
+	Object  string         `json:"object"`
+	Impact  *ImpactSummary `json:"impact,omitempty"`
+}
+
+// DeleteObjectWithResult deletes an existing object like DeleteObject, but
+// returns a structured result that carries the advisory ImpactSummary when
+// the impact gate is active. DeleteObject keeps its plain-error signature for
+// the internal cleanup paths (reconcileFailedCreate, RenameObject step 6,
+// workflow rollbacks) where a blast radius is meaningless — those delete
+// zombie or just-replaced objects; this wrapper is the user-facing entry
+// (the MCP DeleteObject tool).
+//
+// The impact is computed before delegating to DeleteObject, so the
+// usageReferences lookup precedes the DELETE. The caller's lock was acquired
+// in an earlier, separate call, and running requests in that window is not
+// entirely hazard-free: the mutation gate's package-check precedent here is
+// a CSRF-free GET, while the impact legs issue CSRF-bearing POSTs. If the
+// cached CSRF token expires between the caller's lock call and this delete,
+// the impact POST's 403-triggered refresh runs fetchCSRFToken with
+// stateful=false, and SAP may bind the session stateless — failing the
+// subsequent DELETE that carries the lock handle (see the warning on
+// fetchCSRFToken in http.go). The case is narrow (the token must expire
+// inside this window), loud (the DELETE fails with an explicit error;
+// nothing is silently lost), and gate-on only. Hardening — a stateful CSRF
+// fetch while a lock handle is live — is deferred to the block-mode and
+// integration-test tasks. Skipped when the local op-type policy would refuse
+// the delete anyway (e.g. read-only mode): checkSafety is local and
+// idempotent, and DeleteObject's checkMutation re-runs the same
+// OpDelete/"DeleteObject" check to produce the refusal error.
+func (c *Client) DeleteObjectWithResult(ctx context.Context, objectURL string, lockHandle string, transport string) (*DeleteResult, error) {
+	result := &DeleteResult{Object: objectURL}
+	ctx, result.Impact = c.PrepareDeleteImpact(ctx, objectURL)
+	if err := c.DeleteObject(ctx, objectURL, lockHandle, transport); err != nil {
+		return nil, err
+	}
+	result.Success = true
+	return result, nil
 }
 
 // deleteObject is DeleteObject that also says whether the lock went with the

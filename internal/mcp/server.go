@@ -118,6 +118,8 @@ type Config struct {
 	TransportReadOnly       bool     // Only allow read operations on transports (list, get)
 	AllowedTransports       []string // Whitelist specific transports (supports wildcards like "A4HK*")
 	AllowTransportableEdits bool     // Allow editing objects that require transport requests
+	ImpactGate              string   // Blast-radius gate on writes: "off" (default), "advise", "block"
+	ImpactThreshold         string   // Risk tier that gates in block mode: "high" (default), "medium" (also gates unknown)
 	TransportChoice         string   // auto (default): pick a request for a write that names none; off: leave it to SAP
 	CTSProject              string   // CTS project a request vsp creates is filed under
 	TransportTarget         string   // transport target of a request vsp creates
@@ -254,6 +256,12 @@ func NewServer(cfg *Config) *Server {
 	}
 	if cfg.TransportChoice != "" {
 		safety.TransportChoice = cfg.TransportChoice
+	}
+	if cfg.ImpactGate != "" {
+		safety.ImpactGate = cfg.ImpactGate
+	}
+	if cfg.ImpactThreshold != "" {
+		safety.ImpactThreshold = cfg.ImpactThreshold
 	}
 	if safety.IsUnrestricted() {
 		fmt.Fprintln(os.Stderr, "WARNING: no safety restrictions configured — all write operations and free SQL are enabled on all packages. Consider --read-only, --allowed-packages, or --allowed-ops (SAP_READ_ONLY / SAP_ALLOWED_PACKAGES / SAP_ALLOWED_OPS).")
@@ -571,3 +579,16 @@ func (s *Server) requireActiveAMDPSession() *mcp.CallToolResult {
 // - tools_groups.go: toolGroups() - group definitions for --disabled-groups
 // - tools_focused.go: focusedToolSet() - focused mode whitelist
 // - tools_aliases.go: registerToolAliases() - short alias names
+
+// applyImpactConfirm reads the optional `confirm` tool argument and, when
+// non-empty, attaches it to ctx as an impact-gate confirmation token
+// (adt.WithImpactConfirm). Every tool that can surface an
+// *adt.ImpactBlockedError registers the parameter (see confirmParam), and its
+// handler calls this before the client call so a blocked write can be retried
+// unchanged with the token from the refusal.
+func applyImpactConfirm(ctx context.Context, request mcp.CallToolRequest) context.Context {
+	if token, ok := request.GetArguments()["confirm"].(string); ok && token != "" {
+		return adt.WithImpactConfirm(ctx, token)
+	}
+	return ctx
+}

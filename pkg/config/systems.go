@@ -80,8 +80,12 @@ type SystemConfig struct {
 	TransportReadOnly       bool     `json:"transport_read_only,omitempty"`
 	AllowedTransports       []string `json:"allowed_transports,omitempty"`
 	AllowTransportableEdits bool     `json:"allow_transportable_edits,omitempty"`
-	TransportChoice         string   `json:"transport_choice,omitempty"` // auto (default) or off
-	BlockFreeSQL            bool     `json:"block_free_sql,omitempty"`
+	// Impact gate (fork): blast-radius analysis on writes. "off" (default), "advise", "block".
+	ImpactGate string `json:"impact_gate,omitempty"`
+	// Risk tier at which "block" refuses: "high" (default) or "medium" (also gates unknown).
+	ImpactThreshold string `json:"impact_threshold,omitempty"`
+	TransportChoice string `json:"transport_choice,omitempty"` // auto (default) or off
+	BlockFreeSQL    bool   `json:"block_free_sql,omitempty"`
 
 	// The CTS project and transport target a request vsp creates is filed
 	// under, for systems that organise their requests in projects.

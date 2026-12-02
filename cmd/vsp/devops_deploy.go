@@ -47,6 +47,9 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 	}
 	ctx, cancel := withWriteBudget(context.Background(), budget)
 	defer cancel()
+	// DeployResult carries no advisory impact block; a block-mode refusal
+	// surfaces as an error carrying the impact-confirm token.
+	ctx = withConfirmImpact(ctx, cmd)
 	result, err := client.DeployFromFile(ctx, filePath, packageName, transport)
 	if err != nil {
 		return fmt.Errorf("deploy failed: %w", err)
@@ -94,6 +97,7 @@ func init() {
 	// Deploy flags
 	deployCmd.Flags().String("transport", "", "Transport request number")
 	addCallTimeoutFlag(deployCmd)
+	addConfirmImpactFlag(deployCmd)
 
 	rootCmd.AddCommand(deployCmd)
 }
