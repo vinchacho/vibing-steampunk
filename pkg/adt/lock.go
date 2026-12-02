@@ -125,6 +125,12 @@ func (c *Client) LockObject(ctx context.Context, objectURL string, accessMode st
 	}
 
 	c.noteLockOpened(result.LockHandle)
+	// Remember the request SAP bound this lock to, so a raw write under the
+	// handle is judged (and sent) with it. A local object ($TMP, IS_LOCAL=X)
+	// has no transport binding whatever else the response carries.
+	if result.LockHandle != "" && result.CorrNr != "" && !result.IsLocal {
+		c.lockTransports.Store(result.LockHandle, result.CorrNr)
+	}
 
 	return result, nil
 }
@@ -235,6 +241,8 @@ func (c *Client) UnlockObject(ctx context.Context, objectURL string, lockHandle 
 // lockHandle is required (from LockObject)
 // transport is optional (for transportable objects)
 func (c *Client) UpdateSource(ctx context.Context, objectSourceURL string, source string, lockHandle string, transport string) error {
+	transport = c.effectiveLockTransport(lockHandle, transport)
+
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{
 		Op:         OpUpdate,

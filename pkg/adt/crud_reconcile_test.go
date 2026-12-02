@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -33,10 +34,11 @@ type routedResponse struct {
 type recordedCall struct {
 	method string
 	path   string
+	query  url.Values
 }
 
 func (m *methodPathMock) Do(req *http.Request) (*http.Response, error) {
-	m.calls = append(m.calls, recordedCall{method: req.Method, path: req.URL.Path})
+	m.calls = append(m.calls, recordedCall{method: req.Method, path: req.URL.Path, query: req.URL.Query()})
 	for _, r := range m.routes {
 		if r.method != "" && r.method != req.Method {
 			continue

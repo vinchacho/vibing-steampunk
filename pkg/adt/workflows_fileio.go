@@ -140,7 +140,17 @@ func (c *Client) RenameObject(ctx context.Context, objType CreatableObjectType, 
 		}
 	}()
 
-	err = c.UpdateSource(ctx, newURL, newSource, lockResult.LockHandle, transport)
+	// The source goes to the new object's /source/main endpoint: a PUT of
+	// plain text to the object URL itself is not a source write.
+	newSourceURL, srcErr := c.buildSourceURL(objType, newName, parentName)
+	if srcErr != nil {
+		result.Errors = append(result.Errors, fmt.Sprintf("Failed to address the new object's source: %v", srcErr))
+		if unlockErr := c.releaseLockAfterFailure(ctx, newURL, lockResult.LockHandle); unlockErr != nil {
+			result.Errors = append(result.Errors, strandedLockAdvice(newURL, unlockErr))
+		}
+		return result, nil
+	}
+	err = c.UpdateSource(ctx, newSourceURL, newSource, lockResult.LockHandle, transport)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Failed to write source: %v", err))
 		return result, nil

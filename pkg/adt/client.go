@@ -26,6 +26,10 @@ type Client struct {
 	// callers leave this nil; tests inject a stub to avoid opening a real
 	// WebSocket. See enhancements.go.
 	rfcFetcherFactory func(ctx context.Context) (rfcSourceFetcher, error)
+
+	// Transport request SAP named in each LOCK response, by lock handle (see
+	// effectiveLockTransport). Forgotten when the lock closes.
+	lockTransports sync.Map // map[lockHandle]corrNr
 }
 
 // NewClient creates a new ADT client with the given configuration.

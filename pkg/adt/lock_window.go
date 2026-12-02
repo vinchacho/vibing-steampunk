@@ -53,9 +53,29 @@ func (c *Client) noteLockClosed(handle string) {
 	if handle == "" {
 		return
 	}
+	c.lockTransports.Delete(handle)
 	c.locks.mu.Lock()
 	defer c.locks.mu.Unlock()
 	delete(c.locks.open, handle)
+}
+
+// effectiveLockTransport keeps an explicit caller transport and otherwise
+// reuses the request SAP returned in this handle's LOCK response — the same
+// rule resolveWriteTransport applies in the workflows. The primitives
+// (UpdateSource, UpdateClassInclude, DeleteObject) call it before their
+// mutation gate, so a raw write with a caller-held or self-taken lock on a
+// transportable object is still judged by --allow-transportable-edits and
+// --allowed-transports, and the PUT carries the request SAP expects.
+func (c *Client) effectiveLockTransport(lockHandle, requested string) string {
+	if requested != "" {
+		return requested
+	}
+	if value, ok := c.lockTransports.Load(lockHandle); ok {
+		if corrNr, ok := value.(string); ok {
+			return corrNr
+		}
+	}
+	return ""
 }
 
 // lockOutstanding reports whether this client is inside a lock window, pruning

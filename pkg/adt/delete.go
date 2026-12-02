@@ -24,6 +24,7 @@ func (c *Client) DeleteObject(ctx context.Context, objectURL string, lockHandle 
 // retirement was confirmed. Everywhere else the ENQUEUE outlives the DELETE
 // and the caller must UNLOCK (releaseLockAfterDelete).
 func (c *Client) deleteObject(ctx context.Context, objectURL string, lockHandle string, transport string) (lockGone bool, err error) {
+	transport = c.effectiveLockTransport(lockHandle, transport)
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{
 		Op:         OpDelete,
