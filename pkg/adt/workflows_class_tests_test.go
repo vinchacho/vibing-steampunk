@@ -3,6 +3,7 @@ package adt
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -132,5 +133,53 @@ func TestWriteClassWithTestsSaysWhenNoTestsRan(t *testing.T) {
 	res := writeProbeWithTests(t, c)
 	if !res.Success || !strings.Contains(res.Message, "no test classes") {
 		t.Fatalf("result = %q", res.Message)
+	}
+}
+
+// In block mode WriteSource judges the class once, before the lock. The test
+// include and main writes that follow must both ride on that judgement: one
+// confirmation token authorises the whole change.
+func TestWriteClassWithTestsOneConfirmAuthorisesBothWrites(t *testing.T) {
+	routes := []routedResponse{
+		{method: http.MethodGet, pathSubstring: "/source/main", status: http.StatusOK, body: "CLASS zcl_demo DEFINITION. ENDCLASS."},
+		{method: http.MethodPost, pathSubstring: "usageReferences", status: http.StatusOK, body: highImpactUsageXML(30)},
+		{method: http.MethodPost, pathSubstring: "datapreview/freestyle", status: http.StatusOK, body: impactEmptyE071XML},
+		{method: http.MethodPost, pathSubstring: "/checkruns", status: http.StatusOK, body: impactCleanSyntaxXML},
+		{method: http.MethodPost, pathSubstring: "/abapunit/testruns", status: http.StatusOK, body: `<aunit:runResult xmlns:aunit="http://www.sap.com/adt/aunit"/>`},
+		{method: http.MethodPost, pathSubstring: "/activation", status: http.StatusOK, body: ""},
+		{method: http.MethodPost, pathSubstring: "/oo/classes/ZCL_DEMO", status: http.StatusOK, body: syntheticLocalLockXML},
+		{method: http.MethodPut, pathSubstring: "/oo/classes/ZCL_DEMO", status: http.StatusOK, body: ""},
+	}
+	mock := &methodPathMock{routes: routes}
+	client := newImpactWorkflowClient(mock)
+	client.Safety().ImpactGate = ImpactGateBlock
+	client.Safety().ImpactThreshold = ImpactThresholdHigh
+	opts := &WriteSourceOptions{Mode: WriteModeUpdate, TestSource: "CLASS ltcl DEFINITION FOR TESTING. ENDCLASS."}
+
+	_, err := client.WriteSource(context.Background(), "CLAS", "ZCL_DEMO", "CLASS zcl_demo DEFINITION. ENDCLASS.", opts)
+	var blocked *ImpactBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("first call: want an impact block, got %v", err)
+	}
+	if callIndex(mock.calls, isPutCall) >= 0 {
+		t.Fatal("a blocked call reached a PUT")
+	}
+
+	mock.calls = nil
+	res, err := client.WriteSource(WithImpactConfirm(context.Background(), blocked.Token), "CLAS", "ZCL_DEMO", "CLASS zcl_demo DEFINITION. ENDCLASS.", opts)
+	if err != nil {
+		t.Fatalf("confirmed call: %v (one token must authorise both writes)", err)
+	}
+	if !res.Success {
+		t.Fatalf("confirmed call: %q", res.Message)
+	}
+	puts := 0
+	for _, call := range mock.calls {
+		if isPutCall(call) {
+			puts++
+		}
+	}
+	if puts != 2 {
+		t.Fatalf("PUTs = %d, want 2 (test include and main)", puts)
 	}
 }
