@@ -60,6 +60,7 @@ Key flags: `--mode focused|expert|hyperfocused`, `--read-only`, `--allowed-packa
 - **Advisory:** full lint, complexity and token drift (`make metrics`), fuzz, and an integration run against the OSD SAP emulator (`.github/workflows/osd-integration.yml`).
 - **Hooks:** opt-in, enabled with `git config core.hooksPath .githooks`. The pre-push hook runs the lint gate and the leak scan.
 - **Fork-only workflows:** `sync-upstream.yml` (daily upstream check), `claude.yml`.
+- **Lint locally on macOS:** `install-golangci-lint.sh` fetches the linux-amd64 binary only. Build the pinned version instead: `GOBIN=<dir> go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@<GOLANGCI_LINT_VERSION from ci.yml>`, then `PATH=<dir>:$PATH ./.github/ci/lint.sh gate <base>`. `lint.sh` refuses any other version.
 
 ### Reconciling counts
 
@@ -335,6 +336,8 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 | ABAP transpilers (ex-`vsp compile`) | Moved to [ABAPiti](https://github.com/oisee/abapiti); fix them there, not here |
 | `docs/cli-agents/*` | Config drift: Codex TOML differs from the Claude/Gemini JSON docs |
 | `pkg/adt/impact*.go`, `mutation_gate.go` step 4 (fork) | Impact gate. Enforced at the primitive (`UpdateSource`, `UpdateClassInclude`, delete gates), not only at handlers. Every new create-then-fill workflow upstream adds needs `withImpactCreateFill` after its create marker, or block mode can strand a half-created object |
+| `vsp update` (`cmd/vsp/update.go`) | Fetches from `defaultReleaseRepo = "oisee/vibing-steampunk"` unless the binary carries a `ReleaseRepo` stamp (only `.github/ci/release.sh` sets it; `make build` does not). A locally built fork binary therefore self-updates to upstream's release and loses the fork's features. Use `--repo vinchacho/vibing-steampunk` once the fork publishes releases |
+| Local listeners (`internal/mcp/server.go` HTTP transport, `cmd/vsp/debug_ui.go`) | HTTP MCP: DNS-rebinding protection comes from mcp-go's `rejectDNSRebinding` inside `StreamableHTTPServer.ServeHTTP`, not from `validateOrigin` (which only compares Origin with Host). Never set `WithDisableLocalhostProtection` or switch to mcp-go's `Handle` entry point. `vsp debug ui` (upstream code) checks no token, Origin or Host on `/api/*`: don't run it while browsing untrusted pages |
 | `effectiveLockTransport` (fork, `lock_window.go`) | A raw write under a lock SAP bound to a request is judged and sent with that request. Upstream does this only in the workflows (`resolveWriteTransport`); keep the primitive-level carry-over on every sync |
 
 ## Feature Status
@@ -412,13 +415,26 @@ gh workflow run sync-upstream.yml
 
 - ✅ Daily checks for upstream changes (2 AM UTC)
 - ✅ Auto-merge when no conflicts
-- ✅ Fix import paths (`oisee` → `vinchacho`)
+- ✅ Fix import paths (`oisee` → `vinchacho`) — Go imports only; see "After an upstream merge" for goldens and CI configs
 - ✅ Update dependencies (`go mod tidy`)
 - ✅ Build & test verification
 - ✅ Create PR for review
 - ⚠️ CLAUDE.md updates (template provided, manual review needed)
 - ⚠️ Markdown URL fixes (`oisee` → `vinchacho` in `docs/` only, NOT `articles/`)
 - ⚠️ CLAUDE.md/README.md conflict resolution (script only handles `cmd/vsp/main.go`)
+
+### After an upstream merge
+
+Taking upstream's side of a conflict can silently drop a fork fix that upstream never took (the v2.62.1 sync lost two). Before opening the PR:
+
+1. **Run the fork's own regression tests** — `pkg/adt/write_safety_regression_test.go`, `pkg/adt/impact*_test.go`, `cmd/vsp/devops_impact_test.go`, `cmd/vsp/cli_systems_test.go`. A failure names a lost fork fix.
+2. **Rewrite the module path everywhere**, not only in Go imports: `internal/mcp/testdata/tools_golden/`, `.github/ci/golangci-full.yml`, `.github/ci/release.sh`. Then run `gofmt` on the files whose imports moved.
+3. **Re-wire fork features onto new upstream code paths:** a new create-then-fill workflow needs `withImpactCreateFill`; a new gated write tool needs `confirmParam()` (`internal/mcp/tools_impact.go`) and `applyImpactConfirm` in its handler. Then regenerate the tool and help goldens.
+4. **Judge CI against upstream, not against fork `main`.** On a sync PR, the leak scan reads the base's allow-file, and the lint gate counts upstream's existing findings as new, so both go red. Check them locally with `lint.sh gate upstream/main` and `leakscan -root . -diff upstream/main` (built from `.github/ci/leakscan`). Only what those report is the fork's.
+5. **Merge with a merge commit — never squash or rebase.** The upstream tip has to stay an ancestor of `main`, or the next sync replays every upstream commit.
+6. **Expect a one-time red leak scan on the push to `main`.** The push scan reads every commit the merge brings in. Upstream's history has private-IP lines from before upstream had a leak scan (e.g. `6cc9b3d`), and they can't be removed downstream. Later pushes scan only their own commits.
+
+The local clone's `upstream` remote has its push URL set to `no-push-upstream-is-pull-only` (`git remote set-url --push upstream ...`), so a stray `git push upstream` fails.
 
 ### Conflict Resolution Strategy
 
