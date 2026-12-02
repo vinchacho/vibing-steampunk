@@ -11,7 +11,6 @@ package adt
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -401,14 +400,6 @@ func TestUpdateSource_UsesLockCorrelationTransport(t *testing.T) {
 		}
 	}
 	t.Fatal("no PUT request was sent")
-}
-
-func newWorkflowStatusResponse(status int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: status,
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Header:     http.Header{"X-CSRF-Token": []string{"test-token"}},
-	}
 }
 
 const syntheticTransportLockXML = `<?xml version="1.0" encoding="UTF-8"?>

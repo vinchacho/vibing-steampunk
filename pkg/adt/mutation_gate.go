@@ -74,15 +74,6 @@ func impactMarkerFromContext(ctx context.Context) *impactComputedMarker {
 	return m
 }
 
-// impactFromContext returns the stashed impact summary for result attachment,
-// or nil when the outer workflow did not compute one.
-func impactFromContext(ctx context.Context) *ImpactSummary {
-	if m := impactMarkerFromContext(ctx); m != nil {
-		return m.summary
-	}
-	return nil
-}
-
 // MutationSurface identifies the object surface a mutation targets. Different
 // surfaces require different metadata resolution strategies (ADT SearchObject,
 // UI5 BSP metadata, etc.). Use SurfaceADT for standard ABAP objects.
