@@ -26,6 +26,8 @@ type includeServer struct {
 	missingBody        string // and with which body
 	createFails        bool   // POST .../includes (create the test include) answers 500
 	activationBody     string // the activation response; empty means success
+	checkBody          string // the check-run response; empty means no messages
+	unitBody           string // the ABAP Unit run response; empty means a run with no classes
 	packageName        string // the package the repository search reports
 	initial            map[string]string
 	opts               []Option
@@ -83,7 +85,18 @@ func (cfg includeServer) start(t *testing.T) (*Client, func() []includeWireCall)
 </adtcore:objectReferences>`)
 		case strings.Contains(r.URL.Path, "/checkruns"):
 			w.Header().Set("Content-Type", "application/xml")
+			if cfg.checkBody != "" {
+				_, _ = io.WriteString(w, cfg.checkBody)
+				return
+			}
 			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><chkrun:checkRunReports xmlns:chkrun="http://www.sap.com/adt/checkrun"/>`)
+		case strings.Contains(r.URL.Path, "/abapunit/testruns"):
+			w.Header().Set("Content-Type", "application/xml")
+			if cfg.unitBody != "" {
+				_, _ = io.WriteString(w, cfg.unitBody)
+				return
+			}
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><aunit:runResult xmlns:aunit="http://www.sap.com/adt/aunit"/>`)
 		case strings.HasSuffix(r.URL.Path, "/activation"):
 			w.Header().Set("Content-Type", "application/xml")
 			_, _ = io.WriteString(w, cfg.activationBody)
