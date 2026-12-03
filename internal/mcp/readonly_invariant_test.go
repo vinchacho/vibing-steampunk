@@ -287,7 +287,9 @@ func synthValue(name, typ, dir string) (any, bool) {
 	switch name {
 	// Left out: they steer a call to a narrower path (a method, an include)
 	// or route it elsewhere, and the plain call is the one worth making.
-	case "type", "op", "method", "include", "variant", "condition", "target", "secondary_id", "expected_source_hash":
+	// EditSource's edits is the alternative to old_string/new_string; the
+	// synthesized pair is the plain call, and both together are refused.
+	case "type", "op", "method", "include", "variant", "condition", "target", "secondary_id", "expected_source_hash", "edits":
 		return nil, false
 	case "object_url", "object_uri", "uri", "test_object_uri", "config_uri", "object":
 		return synthObjectURL, true
