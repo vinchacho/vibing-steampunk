@@ -1477,6 +1477,31 @@
             "description": "Impact-gate confirmation token from a prior blocked attempt (impact-confirm-...). Retry the identical call with this set.",
             "type": "string"
           },
+          "edits": {
+            "description": "Several replacements applied in order and syntax-checked once, e.g. a method's declaration and its implementation: [{\"old_string\":\"...\",\"new_string\":\"...\",\"replace_all\":false}]. Each old_string must match the source as the earlier edits left it. All or nothing: if one does not match, nothing is saved. Use instead of old_string/new_string, not with them; at most 50.",
+            "items": {
+              "properties": {
+                "new_string": {
+                  "description": "Replacement text",
+                  "type": "string"
+                },
+                "old_string": {
+                  "description": "Exact text to find",
+                  "type": "string"
+                },
+                "replace_all": {
+                  "description": "Replace every occurrence instead of requiring exactly one",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "old_string",
+                "new_string"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "expected_source_hash": {
             "description": "Optional sourceHash returned by GetSource(include_hash=true). After locking, refuse the edit if SAP source has changed.",
             "type": "string"
@@ -1486,7 +1511,7 @@
             "type": "string"
           },
           "new_string": {
-            "description": "Replacement string. Can be multiline (use \\n). Length can differ from old_string.",
+            "description": "Replacement string. Can be multiline (use \\n). Length can differ from old_string. Required unless edits is given.",
             "type": "string"
           },
           "object_url": {
@@ -1494,7 +1519,7 @@
             "type": "string"
           },
           "old_string": {
-            "description": "Exact string to find and replace. Must be unique in source if replace_all=false. Include enough context (surrounding lines) to ensure uniqueness.",
+            "description": "Exact string to find and replace. Must be unique in source if replace_all=false. Include enough context (surrounding lines) to ensure uniqueness. Required unless edits is given.",
             "type": "string"
           },
           "replace_all": {
@@ -1515,9 +1540,7 @@
           }
         },
         "required": [
-          "object_url",
-          "old_string",
-          "new_string"
+          "object_url"
         ],
         "type": "object"
       },

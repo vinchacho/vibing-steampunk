@@ -19,6 +19,9 @@ Class include edit (CLAS only; the include's own source, main source untouched):
 
 Surgical edit (find and replace in source):
   SAP(action="edit", target="EDITSOURCE", params={"object_url": "/sap/bc/adt/oo/classes/zcl_test", "old_string": "old code", "new_string": "new code"})
+  Several edits checked once (e.g. add a method: declaration + implementation):
+  SAP(action="edit", target="EDITSOURCE", params={"object_url": "/sap/bc/adt/oo/classes/zcl_test", "edits": [{"old_string": "METHODS a.", "new_string": "METHODS a.\n    METHODS b."}, {"old_string": "  METHOD a.\n  ENDMETHOD.", "new_string": "  METHOD a.\n  ENDMETHOD.\n  METHOD b.\n  ENDMETHOD."}]})
+  All or nothing; each old_string must match the source as the earlier edits left it. edits replaces old_string/new_string.
 
 Low-level edit (manual lock/unlock):
   SAP(action="edit", target="LOCK", params={"object_url": "/sap/bc/adt/oo/classes/zcl_test"})

@@ -18,6 +18,7 @@ type EditSourceResult struct {
 	ObjectURL          string            `json:"objectUrl"`
 	ObjectName         string            `json:"objectName"`
 	MatchCount         int               `json:"matchCount"`
+	EditMatchCounts    []int             `json:"editMatchCounts,omitempty"` // per edit, when Edits was used
 	OldString          string            `json:"oldString,omitempty"`
 	NewString          string            `json:"newString,omitempty"`
 	SyntaxErrors       []string          `json:"syntaxErrors,omitempty"`
@@ -44,6 +45,9 @@ type EditSourceOptions struct {
 	Method             string // For CLAS only: constrain search/replace to this method only
 	Transport          string // Transport request number (required for non-$TMP packages)
 	ExpectedSourceHash string // Optional SourceHash returned by GetSource
+	// Edits replaces the single oldString/newString pair: applied in order,
+	// syntax-checked and written once. Give one form, not both.
+	Edits []EditPair
 }
 
 // normalizeLineEndings converts CRLF to LF for consistent matching
@@ -162,6 +166,18 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 	// Default options
 	if opts == nil {
 		opts = &EditSourceOptions{SyntaxCheck: true}
+	}
+	// Decided before anything is sent: a refused call reads nothing.
+	edits := opts.Edits
+	if len(edits) > 0 {
+		if oldString != "" || newString != "" {
+			return nil, fmt.Errorf("EditSource: give either edits or old_string/new_string, not both")
+		}
+		if err := ValidateEditPairs(edits); err != nil {
+			return nil, fmt.Errorf("EditSource: %w", err)
+		}
+	} else {
+		edits = []EditPair{{OldString: oldString, NewString: newString, ReplaceAll: opts.ReplaceAll}}
 	}
 	ctx = withExpectedSourceHash(ctx, opts.ExpectedSourceHash)
 
@@ -308,26 +324,15 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		}
 		methodSource := strings.Join(sourceLines[methodStart-1:methodEnd], "\n")
 
-		// Count matches in method source only
-		matchCount := countMatches(methodSource, oldString, opts.CaseInsensitive)
-		result.MatchCount = matchCount
-
-		if matchCount == 0 {
-			if opts.CaseInsensitive {
-				result.Message = fmt.Sprintf("old_string not found in method %s (case-insensitive). Check for exact match.", opts.Method)
-			} else {
-				result.Message = fmt.Sprintf("old_string not found in method %s. Check for exact match.", opts.Method)
-			}
+		newMethodSource, counts, miss := applyEdits(methodSource, edits, opts.CaseInsensitive, opts.Method)
+		result.MatchCount = sumCounts(counts)
+		if len(opts.Edits) > 0 {
+			result.EditMatchCounts = counts
+		}
+		if miss != "" {
+			result.Message = miss
 			return result, nil
 		}
-
-		if !opts.ReplaceAll && matchCount > 1 {
-			result.Message = fmt.Sprintf("old_string matches %d locations in method %s (not unique). Set replaceAll=true or include more context.", matchCount, opts.Method)
-			return result, nil
-		}
-
-		// Apply replacement only within method boundaries
-		newMethodSource := replaceMatches(methodSource, oldString, newString, opts.ReplaceAll, opts.CaseInsensitive)
 
 		// Reconstruct full source with the edited method
 		var newSourceLines []string
@@ -336,26 +341,17 @@ func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString
 		newSourceLines = append(newSourceLines, sourceLines[methodEnd:]...)
 		source = strings.Join(newSourceLines, "\n")
 	} else {
-		// Non-method edit: check match count in full source
-		matchCount := countMatches(source, oldString, opts.CaseInsensitive)
-		result.MatchCount = matchCount
-
-		if matchCount == 0 {
-			if opts.CaseInsensitive {
-				result.Message = "old_string not found in source (case-insensitive). Check for exact match (including whitespace, line breaks)."
-			} else {
-				result.Message = "old_string not found in source. Check for exact match (including whitespace, line breaks, case)."
-			}
+		// Non-method edit: the edits apply to the full source.
+		newText, counts, miss := applyEdits(source, edits, opts.CaseInsensitive, "")
+		result.MatchCount = sumCounts(counts)
+		if len(opts.Edits) > 0 {
+			result.EditMatchCounts = counts
+		}
+		if miss != "" {
+			result.Message = miss
 			return result, nil
 		}
-
-		if !opts.ReplaceAll && matchCount > 1 {
-			result.Message = fmt.Sprintf("old_string matches %d locations (not unique). Set replaceAll=true to replace all, or include more surrounding context to make match unique.", matchCount)
-			return result, nil
-		}
-
-		// Apply replacement
-		source = replaceMatches(source, oldString, newString, opts.ReplaceAll, opts.CaseInsensitive)
+		source = newText
 	}
 
 	newSource := source
