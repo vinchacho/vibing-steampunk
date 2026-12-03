@@ -1046,9 +1046,21 @@ func (c *Client) writeSourceUpdate(ctx context.Context, objectType, name, source
 		return result, nil
 
 	case "CLAS":
-		// Main and tests as one change (fork: workflows_class_tests.go).
-		if opts.TestSource != "" && opts.Method == "" {
-			return c.writeClassWithTests(ctx, name, source, opts.TestSource, opts.Transport, result)
+		// Main and tests as one change (fork: workflows_class_tests.go). With
+		// method=, the method is spliced into the class first and the whole
+		// class goes through the same combined check.
+		if opts.TestSource != "" {
+			mainSource := source
+			if opts.Method != "" {
+				spliced, err := c.spliceClassMethod(ctx, name, opts.Method, source)
+				if err != nil {
+					result.Message = sentenceCase(err)
+					return result, nil
+				}
+				mainSource = spliced
+				result.Method = strings.ToUpper(opts.Method)
+			}
+			return c.writeClassWithTests(ctx, name, mainSource, opts.TestSource, opts.Transport, result)
 		}
 		// Method-level update: replace only the specified method
 		if opts.Method != "" {
@@ -1309,52 +1321,11 @@ func (c *Client) writeClassMethodUpdate(ctx context.Context, className, methodNa
 		return nil, err
 	}
 
-	// Get method boundaries
-	methods, err := c.GetClassMethods(ctx, className)
+	newSource, err := c.spliceClassMethod(ctx, className, methodName, methodSource)
 	if err != nil {
-		result.Message = fmt.Sprintf("Failed to get class methods: %v", err)
+		result.Message = sentenceCase(err)
 		return result, nil
 	}
-
-	// Find the specified method
-	var foundMethod *MethodInfo
-	for i := range methods {
-		if methods[i].Name == methodName {
-			foundMethod = &methods[i]
-			break
-		}
-	}
-	if foundMethod == nil {
-		result.Message = fmt.Sprintf("Method %s not found in class %s", methodName, className)
-		return result, nil
-	}
-
-	if foundMethod.ImplementationStart == 0 || foundMethod.ImplementationEnd == 0 {
-		result.Message = fmt.Sprintf("Method %s has no implementation lines (abstract method?)", methodName)
-		return result, nil
-	}
-
-	// Get current class source
-	currentSource, err := c.GetClassSource(ctx, className)
-	if err != nil {
-		result.Message = fmt.Sprintf("Failed to get current class source: %v", err)
-		return result, nil
-	}
-
-	// Split into lines
-	sourceLines := strings.Split(currentSource, "\n")
-	if foundMethod.ImplementationEnd > len(sourceLines) {
-		result.Message = fmt.Sprintf("Method line range (%d-%d) exceeds source lines (%d)",
-			foundMethod.ImplementationStart, foundMethod.ImplementationEnd, len(sourceLines))
-		return result, nil
-	}
-
-	// Reconstruct source with new method implementation
-	var newSourceLines []string
-	newSourceLines = append(newSourceLines, sourceLines[:foundMethod.ImplementationStart-1]...)
-	newSourceLines = append(newSourceLines, strings.Split(methodSource, "\n")...)
-	newSourceLines = append(newSourceLines, sourceLines[foundMethod.ImplementationEnd:]...)
-	newSource := strings.Join(newSourceLines, "\n")
 
 	// Syntax check
 	syntaxErrors, err := c.SyntaxCheck(ctx, objectURL, newSource)

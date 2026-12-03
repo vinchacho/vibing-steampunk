@@ -154,3 +154,71 @@ func (c *Client) putTestIncludeCreatingIfMissing(ctx context.Context, name, sour
 	}
 	return true, c.UpdateClassInclude(ctx, name, ClassIncludeTestClasses, source, lockHandle, transport)
 }
+
+// spliceClassMethod returns the class's main source with methodName's
+// METHOD … ENDMETHOD block replaced by methodSource. The block's lines come
+// from the object structure; they are only trusted when they still point at
+// that method's METHOD and ENDMETHOD lines (stale line numbers: gap G6).
+//
+// The errors read as the method path's messages always have once their first
+// letter is capitalised (see sentenceCase).
+func (c *Client) spliceClassMethod(ctx context.Context, className, methodName, methodSource string) (string, error) {
+	className = strings.ToUpper(className)
+	methodName = strings.ToUpper(methodName)
+	methods, err := c.GetClassMethods(ctx, className)
+	if err != nil {
+		return "", fmt.Errorf("failed to get class methods: %w", err)
+	}
+	var found *MethodInfo
+	for i := range methods {
+		if methods[i].Name == methodName {
+			found = &methods[i]
+			break
+		}
+	}
+	if found == nil {
+		return "", fmt.Errorf("method %s not found in class %s", methodName, className)
+	}
+	if found.ImplementationStart == 0 || found.ImplementationEnd == 0 {
+		return "", fmt.Errorf("method %s has no implementation lines (abstract method?)", methodName)
+	}
+	current, err := c.GetClassSource(ctx, className)
+	if err != nil {
+		return "", fmt.Errorf("failed to get current class source: %w", err)
+	}
+	lines := strings.Split(current, "\n")
+	start, end := found.ImplementationStart, found.ImplementationEnd
+	if end > len(lines) || start > end {
+		return "", fmt.Errorf("method line range (%d-%d) exceeds source lines (%d)", start, end, len(lines))
+	}
+	if err := methodBlockMatches(lines[start-1], lines[end-1], methodName); err != nil {
+		return "", err
+	}
+	out := append([]string{}, lines[:start-1]...)
+	out = append(out, strings.Split(methodSource, "\n")...)
+	out = append(out, lines[end:]...)
+	return strings.Join(out, "\n"), nil
+}
+
+// methodBlockMatches checks that first and last are the METHOD <name> and
+// ENDMETHOD lines of one block.
+func methodBlockMatches(first, last, methodName string) error {
+	head := strings.Fields(strings.ToUpper(first))
+	if len(head) < 2 || head[0] != "METHOD" || strings.TrimSuffix(head[1], ".") != methodName {
+		return fmt.Errorf("line range of method %s does not start with METHOD %s (found %q); the class structure is stale, read the class again and retry", methodName, methodName, strings.TrimSpace(first))
+	}
+	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(last)), "ENDMETHOD") {
+		return fmt.Errorf("line range of method %s does not end with ENDMETHOD (found %q); the class structure is stale, read the class again and retry", methodName, strings.TrimSpace(last))
+	}
+	return nil
+}
+
+// sentenceCase turns an error into a result message: Go error strings start
+// lower-case, WriteSource messages start with a capital.
+func sentenceCase(err error) string {
+	msg := err.Error()
+	if msg == "" {
+		return msg
+	}
+	return strings.ToUpper(msg[:1]) + msg[1:]
+}

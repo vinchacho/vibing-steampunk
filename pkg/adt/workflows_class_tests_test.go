@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -181,5 +182,84 @@ func TestWriteClassWithTestsOneConfirmAuthorisesBothWrites(t *testing.T) {
 	}
 	if puts != 2 {
 		t.Fatalf("PUTs = %d, want 2 (test include and main)", puts)
+	}
+}
+
+const spliceSource = "CLASS zcl_probe DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS a.\nENDCLASS.\nCLASS zcl_probe IMPLEMENTATION.\n  METHOD a.\n  ENDMETHOD.\nENDCLASS."
+
+func structureWithMethodA(start, end int) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<abapsource:objectStructureElement xmlns:abapsource="http://www.sap.com/adt/abapsource" xmlns:atom="http://www.w3.org/2005/Atom" name="ZCL_PROBE" type="CLAS/OC">
+  <abapsource:objectStructureElement name="A" type="CLAS/OM">
+    <atom:link rel="http://www.sap.com/adt/relations/source/implementationBlock" href="/sap/bc/adt/oo/classes/zcl_probe/source/main#start=%d,2;end=%d,11"/>
+  </abapsource:objectStructureElement>
+</abapsource:objectStructureElement>`, start, end)
+}
+
+func spliceServer(t *testing.T, start, end int) (*Client, func() []includeWireCall) {
+	return includeServer{initial: map[string]string{
+		"/sap/bc/adt/oo/classes/ZCL_PROBE/source/main":     spliceSource,
+		"/sap/bc/adt/oo/classes/ZCL_PROBE/objectstructure": structureWithMethodA(start, end),
+	}}.start(t)
+}
+
+func TestSpliceClassMethodReplacesTheBlock(t *testing.T) {
+	c, _ := spliceServer(t, 6, 7)
+	got, err := c.spliceClassMethod(context.Background(), "ZCL_PROBE", "a", "  METHOD a.\n    DATA(x) = 1.\n  ENDMETHOD.")
+	if err != nil {
+		t.Fatalf("spliceClassMethod: %v", err)
+	}
+	if !strings.Contains(got, "DATA(x) = 1.") || strings.Count(got, "METHOD a.") != 1 {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+// Stale structure lines (G6) would splice into the wrong place; refuse instead.
+func TestSpliceClassMethodRefusesStaleLines(t *testing.T) {
+	c, _ := spliceServer(t, 5, 7) // line 5 is "CLASS zcl_probe IMPLEMENTATION."
+	_, err := c.spliceClassMethod(context.Background(), "ZCL_PROBE", "a", "  METHOD a.\n  ENDMETHOD.")
+	if err == nil || !strings.Contains(err.Error(), "does not start with METHOD A") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The method-only path refuses the same way and writes nothing.
+func TestWriteSourceMethodRefusesStaleLines(t *testing.T) {
+	c, snapshot := spliceServer(t, 5, 7)
+	res, err := c.WriteSource(context.Background(), "CLAS", "ZCL_PROBE", "  METHOD a.\n  ENDMETHOD.",
+		&WriteSourceOptions{Mode: WriteModeUpdate, Method: "a"})
+	if err != nil {
+		t.Fatalf("WriteSource: %v", err)
+	}
+	if res.Success || !strings.HasPrefix(res.Message, "Line range of method A does not start with METHOD A") {
+		t.Fatalf("result = %q", res.Message)
+	}
+	if puts := putPaths(snapshot()); len(puts) != 0 {
+		t.Fatalf("PUTs = %v, want none", puts)
+	}
+}
+
+func TestWriteSourceMethodWithTestsGoesThroughTheCombinedCheck(t *testing.T) {
+	c, snapshot := spliceServer(t, 6, 7)
+	res, err := c.WriteSource(context.Background(), "CLAS", "ZCL_PROBE", "  METHOD a.\n    DATA(x) = 1.\n  ENDMETHOD.",
+		&WriteSourceOptions{Mode: WriteModeUpdate, Method: "a", TestSource: probeTests})
+	if err != nil {
+		t.Fatalf("WriteSource: %v", err)
+	}
+	if !res.Success || res.Method != "A" {
+		t.Fatalf("result = %+v", res)
+	}
+	want := []string{"/sap/bc/adt/oo/classes/ZCL_PROBE/includes/testclasses", "/sap/bc/adt/oo/classes/ZCL_PROBE/source/main"}
+	if puts := putPaths(snapshot()); strings.Join(puts, ",") != strings.Join(want, ",") {
+		t.Fatalf("PUTs = %v, want %v (tests were dropped before)", puts, want)
+	}
+	var mainPut string
+	for _, call := range snapshot() {
+		if call.method == http.MethodPut && strings.HasSuffix(call.path, "/source/main") {
+			mainPut = call.body
+		}
+	}
+	if !strings.Contains(mainPut, "DATA(x) = 1.") || !strings.Contains(mainPut, "CLASS zcl_probe DEFINITION PUBLIC.") {
+		t.Fatalf("the main PUT must carry the whole class with the spliced method:\n%s", mainPut)
 	}
 }
