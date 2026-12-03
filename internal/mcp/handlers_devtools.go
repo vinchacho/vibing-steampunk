@@ -199,6 +199,12 @@ func (s *Server) activateMultiple(ctx context.Context, request mcp.CallToolReque
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("Activation failed: %v", err)), nil
 	}
+	if actErr := adt.ActivationResultError(result); actErr != nil {
+		// As activate: the messages are the diagnosis, so the error carries
+		// the whole result.
+		payload, _ := json.MarshalIndent(result, "", "  ")
+		return newToolResultError(fmt.Sprintf("%v\n\n%s", actErr, payload)), nil
+	}
 
 	output, _ := json.MarshalIndent(result, "", "  ")
 	return mcp.NewToolResultText(string(output)), nil
@@ -224,9 +230,26 @@ func (s *Server) activatePackage(ctx context.Context, request mcp.CallToolReques
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("Batch activation failed: %v", err)), nil
 	}
+	if actErr := activatePackageResultError(result); actErr != nil {
+		payload, _ := json.MarshalIndent(result, "", "  ")
+		return newToolResultError(fmt.Sprintf("%v\n\n%s", actErr, payload)), nil
+	}
 
 	output, _ := json.MarshalIndent(result, "", "  ")
 	return mcp.NewToolResultText(string(output)), nil
+}
+
+// activatePackageResultError says which objects of a package activation stayed
+// inactive, or nil when none did.
+func activatePackageResultError(result *adt.ActivatePackageResult) error {
+	if result == nil || len(result.Failed) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(result.Failed))
+	for _, f := range result.Failed {
+		names = append(names, fmt.Sprintf("%s %s: %s", f.Type, f.Name, f.Reason))
+	}
+	return fmt.Errorf("activation failed for %d object(s): %s", len(result.Failed), strings.Join(names, "; "))
 }
 
 func (s *Server) handleRunUnitTests(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
