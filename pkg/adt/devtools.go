@@ -55,18 +55,34 @@ func (c *Client) postCheckRun(ctx context.Context, objectURL string, content str
 	if !isClassInclude {
 		artifactURI = objectURL + "/source/main"
 	}
-	encodedContent := base64.StdEncoding.EncodeToString([]byte(content))
+	return c.postCheckRunArtifacts(ctx, checkObjectURI, []checkArtifact{{URI: artifactURI, Content: content}})
+}
 
+// checkArtifact is one source sent to a check run: where it lives and the
+// text to check in its place. Nothing is saved.
+type checkArtifact struct {
+	URI     string
+	Content string
+}
+
+// postCheckRunArtifacts checks several sources of one object in one run, so
+// each is checked against the others' new text rather than the saved one.
+// With one artifact the body is the one postCheckRun has always sent.
+func (c *Client) postCheckRunArtifacts(ctx context.Context, checkObjectURI string, artifacts []checkArtifact) ([]byte, error) {
+	var parts strings.Builder
+	for _, a := range artifacts {
+		fmt.Fprintf(&parts, `
+      <chkrun:artifact chkrun:contentType="text/plain; charset=utf-8" chkrun:uri="%s">
+        <chkrun:content>%s</chkrun:content>
+      </chkrun:artifact>`, a.URI, base64.StdEncoding.EncodeToString([]byte(a.Content)))
+	}
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <chkrun:checkObjectList xmlns:chkrun="http://www.sap.com/adt/checkrun" xmlns:adtcore="http://www.sap.com/adt/core">
   <chkrun:checkObject adtcore:uri="%s" chkrun:version="active">
-    <chkrun:artifacts>
-      <chkrun:artifact chkrun:contentType="text/plain; charset=utf-8" chkrun:uri="%s">
-        <chkrun:content>%s</chkrun:content>
-      </chkrun:artifact>
+    <chkrun:artifacts>%s
     </chkrun:artifacts>
   </chkrun:checkObject>
-</chkrun:checkObjectList>`, checkObjectURI, artifactURI, encodedContent)
+</chkrun:checkObjectList>`, checkObjectURI, parts.String())
 
 	resp, err := c.transport.Request(ctx, "/sap/bc/adt/checkruns?reporters=abapCheckRun", &RequestOptions{
 		Method:      http.MethodPost,

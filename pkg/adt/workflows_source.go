@@ -1046,6 +1046,22 @@ func (c *Client) writeSourceUpdate(ctx context.Context, objectType, name, source
 		return result, nil
 
 	case "CLAS":
+		// Main and tests as one change (fork: workflows_class_tests.go). With
+		// method=, the method is spliced into the class first and the whole
+		// class goes through the same combined check.
+		if opts.TestSource != "" {
+			mainSource := source
+			if opts.Method != "" {
+				spliced, err := c.spliceClassMethod(ctx, name, opts.Method, source)
+				if err != nil {
+					result.Message = sentenceCase(err)
+					return result, nil
+				}
+				mainSource = spliced
+				result.Method = strings.ToUpper(opts.Method)
+			}
+			return c.writeClassWithTests(ctx, name, mainSource, opts.TestSource, opts.Transport, result)
+		}
 		// Method-level update: replace only the specified method
 		if opts.Method != "" {
 			methodResult, err := c.writeClassMethodUpdate(ctx, name, opts.Method, source, opts.Transport)
@@ -1072,85 +1088,6 @@ func (c *Client) writeSourceUpdate(ctx context.Context, objectType, name, source
 		result.SyntaxErrors = classResult.SyntaxErrors
 		result.Activation = classResult.Activation
 		result.Message = classResult.Message
-
-		// If test source provided, update test include
-		if opts.TestSource != "" {
-			objectURL := fmt.Sprintf("/sap/bc/adt/oo/classes/%s", url.PathEscape(name))
-
-			// Run the package check for the class here, above the lock, rather
-			// than letting UpdateClassInclude / CreateTestInclude each run it
-			// under the lock — a stateless lookup there retires the session the
-			// handle belongs to (issue #91). This is the full gate, so nothing
-			// is skipped, only moved out of the window.
-			ctx, err := c.gateAndMark(ctx, MutationContext{
-				Op:        OpUpdate,
-				OpName:    "WriteSource",
-				ObjectURL: objectURL,
-				Transport: opts.Transport,
-			})
-			if err != nil {
-				result.Message += fmt.Sprintf(" (Warning: test include not written: %v)", err)
-				return result, nil
-			}
-
-			// Lock for test update
-			trPlan := c.planTransport(ctx, opts.Transport, objectURL, "")
-			lock, err := c.LockObject(ctx, objectURL, "MODIFY", trPlan.lockCorrNr(opts.Transport))
-			if err != nil {
-				result.Message += fmt.Sprintf(" (Warning: Failed to lock for test update: %v)", err)
-				return result, nil
-			}
-
-			// Reuse the request the object is already bound to when the caller supplied no
-			// transport, so an already-captured object is not rejected with a spurious 409
-			// (issue #144). Re-checks transportable-edit policy on the resolved request.
-			testTransport, _, resolveErr := c.resolveWriteTransportFor(trPlan, opts.Transport, lock.CorrNr, "WriteSource(testclasses)")
-			if resolveErr != nil {
-				// The compensating unlock is the only place a leak can be
-				// observed, so its failure is reported rather than dropped.
-				if unlockErr := c.releaseLockAfterFailure(ctx, objectURL, lock.LockHandle); unlockErr != nil {
-					result.Message += fmt.Sprintf(" (%s)", strandedLockAdvice(objectURL, unlockErr))
-				}
-				result.Message += fmt.Sprintf(" (Warning: Transportable-edit check failed for test include: %v)", resolveErr)
-				return result, nil
-			}
-
-			// Update test include - try update first, create if it doesn't exist
-			err = c.UpdateClassInclude(ctx, name, "testclasses", opts.TestSource, lock.LockHandle, testTransport)
-			if err != nil {
-				// Try to create the test include first (it may not exist)
-				createErr := c.CreateTestInclude(ctx, name, lock.LockHandle, testTransport)
-				if createErr == nil {
-					// Retry update after creating
-					err = c.UpdateClassInclude(ctx, name, "testclasses", opts.TestSource, lock.LockHandle, testTransport)
-				}
-			}
-			// An UNLOCK on a ctx that has run out never leaves the process, so
-			// a failed one is retried on a detached, bounded context.
-			held := c.holdLock(objectURL, lock.LockHandle)
-			if held.unlock(ctx) != nil {
-				if advice := held.release(ctx); advice != "" {
-					result.Message += fmt.Sprintf(" (%s)", advice)
-				}
-			}
-			if err != nil {
-				result.Message += fmt.Sprintf(" (Warning: Failed to update test include: %v)", err)
-				return result, nil
-			}
-
-			// Activate the test include
-			testIncludeURL := objectURL + "/includes/testclasses"
-			_, activateErr := c.Activate(ctx, testIncludeURL, name)
-			if activateErr != nil {
-				result.Message += fmt.Sprintf(" (Warning: Failed to activate test include: %v)", activateErr)
-			}
-
-			// Run tests
-			testResult, err := c.RunUnitTests(ctx, objectURL, nil)
-			if err == nil {
-				result.TestResults = testResult
-			}
-		}
 
 		return result, nil
 
@@ -1384,52 +1321,11 @@ func (c *Client) writeClassMethodUpdate(ctx context.Context, className, methodNa
 		return nil, err
 	}
 
-	// Get method boundaries
-	methods, err := c.GetClassMethods(ctx, className)
+	newSource, err := c.spliceClassMethod(ctx, className, methodName, methodSource)
 	if err != nil {
-		result.Message = fmt.Sprintf("Failed to get class methods: %v", err)
+		result.Message = sentenceCase(err)
 		return result, nil
 	}
-
-	// Find the specified method
-	var foundMethod *MethodInfo
-	for i := range methods {
-		if methods[i].Name == methodName {
-			foundMethod = &methods[i]
-			break
-		}
-	}
-	if foundMethod == nil {
-		result.Message = fmt.Sprintf("Method %s not found in class %s", methodName, className)
-		return result, nil
-	}
-
-	if foundMethod.ImplementationStart == 0 || foundMethod.ImplementationEnd == 0 {
-		result.Message = fmt.Sprintf("Method %s has no implementation lines (abstract method?)", methodName)
-		return result, nil
-	}
-
-	// Get current class source
-	currentSource, err := c.GetClassSource(ctx, className)
-	if err != nil {
-		result.Message = fmt.Sprintf("Failed to get current class source: %v", err)
-		return result, nil
-	}
-
-	// Split into lines
-	sourceLines := strings.Split(currentSource, "\n")
-	if foundMethod.ImplementationEnd > len(sourceLines) {
-		result.Message = fmt.Sprintf("Method line range (%d-%d) exceeds source lines (%d)",
-			foundMethod.ImplementationStart, foundMethod.ImplementationEnd, len(sourceLines))
-		return result, nil
-	}
-
-	// Reconstruct source with new method implementation
-	var newSourceLines []string
-	newSourceLines = append(newSourceLines, sourceLines[:foundMethod.ImplementationStart-1]...)
-	newSourceLines = append(newSourceLines, strings.Split(methodSource, "\n")...)
-	newSourceLines = append(newSourceLines, sourceLines[foundMethod.ImplementationEnd:]...)
-	newSource := strings.Join(newSourceLines, "\n")
 
 	// Syntax check
 	syntaxErrors, err := c.SyntaxCheck(ctx, objectURL, newSource)

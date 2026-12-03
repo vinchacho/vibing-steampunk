@@ -1908,3 +1908,47 @@ func TestIntegration_StatelessClientRefusesDebugCallsWithoutASession(t *testing.
 
 	t.Log("All debugger calls were refused without a session, as expected.")
 }
+
+// The class-write design rests on SAP accepting two artifacts in one check
+// run. This proves it on a real system: tests that call a method only the new
+// main has must pass the combined check, and tests calling a method no source
+// declares must fail it (so SAP really checked the test artifact).
+func TestIntegration_SyntaxCheckClassSet(t *testing.T) {
+	client := getIntegrationClient(t)
+	ctx := context.Background()
+	name := fmt.Sprintf("ZCL_VSP_00_CHK%05d", time.Now().Unix()%100000)
+	lower := strings.ToLower(name)
+	objectURL := "/sap/bc/adt/oo/classes/" + lower
+
+	res, err := client.WriteSource(ctx, "CLAS", name,
+		fmt.Sprintf("CLASS %s DEFINITION PUBLIC CREATE PUBLIC.\n  PUBLIC SECTION.\nENDCLASS.\nCLASS %s IMPLEMENTATION.\nENDCLASS.", lower, lower),
+		&WriteSourceOptions{Mode: WriteModeCreate, Package: integrationPackage(), Description: "vsp class-set check fixture"})
+	if err != nil || !res.Success {
+		t.Fatalf("create fixture: %v %+v", err, res)
+	}
+	defer func() {
+		lock, _ := client.LockObject(ctx, objectURL, "MODIFY")
+		if lock != nil {
+			_ = client.DeleteObject(ctx, objectURL, lock.LockHandle, "")
+		}
+	}()
+
+	main := fmt.Sprintf("CLASS %s DEFINITION PUBLIC CREATE PUBLIC.\n  PUBLIC SECTION.\n    METHODS b RETURNING VALUE(r) TYPE i.\nENDCLASS.\nCLASS %s IMPLEMENTATION.\n  METHOD b.\n    r = 1.\n  ENDMETHOD.\nENDCLASS.", lower, lower)
+	tests := fmt.Sprintf("CLASS ltcl DEFINITION FOR TESTING RISK LEVEL HARMLESS DURATION SHORT.\n  PRIVATE SECTION.\n    METHODS t FOR TESTING.\nENDCLASS.\nCLASS ltcl IMPLEMENTATION.\n  METHOD t.\n    cl_abap_unit_assert=>assert_equals( act = NEW %s( )->b( ) exp = 1 ).\n  ENDMETHOD.\nENDCLASS.", lower)
+
+	checks, err := client.syntaxCheckClassSet(ctx, objectURL, main, tests)
+	if err != nil {
+		t.Fatalf("two-artifact check refused: %v — switch to the fallback order in the design (§1)", err)
+	}
+	if msg := classSetErrors(checks); msg != "" {
+		t.Fatalf("coordinated main + tests reported errors: %s", msg)
+	}
+
+	checks, err = client.syntaxCheckClassSet(ctx, objectURL, main, strings.ReplaceAll(tests, "->b( )", "->c( )"))
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if classSetErrors(checks) == "" {
+		t.Fatal("tests calling an undeclared method passed the combined check — SAP did not check the test artifact")
+	}
+}
