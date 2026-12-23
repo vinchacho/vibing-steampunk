@@ -27,8 +27,9 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: '17 3 * * *'
+  # No schedule on this fork: it ran daily with nothing changed, and GitHub
+  # paused the fork's workflows over Actions usage (2026-12). Use
+  # workflow_dispatch, with a tag, to try a newer OSD release.
   workflow_dispatch:
     inputs:
       target:

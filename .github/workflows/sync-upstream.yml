@@ -2,7 +2,9 @@ name: Sync with Upstream
 
 # Watches upstream oisee/vibing-steampunk and either:
 #   1. Opens a PR if the merge is clean (trivial sync), OR
-#   2. Opens an issue asking for a manual sync if there are conflicts.
+#   2. Fails with the conflicting files in the run summary if there are
+#      conflicts. The red run is the notification: issues are disabled on
+#      this fork, and trying to open one is what used to fail here.
 #
 # It does NOT try to auto-resolve conflicts. Conflict resolution is the
 # job of scripts/sync-upstream.sh run locally — see CLAUDE.md "Conflict
@@ -21,7 +23,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      issues: write
 
     steps:
       - name: Checkout repository
@@ -130,63 +131,10 @@ jobs:
             --base main \
             --head "$BRANCH_NAME"
 
-      - name: Open issue on conflict (no PR created)
-        if: steps.check.outputs.has_changes == 'true' && steps.merge.outputs.clean == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          COMMITS_BEHIND: ${{ steps.check.outputs.commits_behind }}
-          CONFLICTING_FILES: ${{ steps.merge.outputs.conflicting_files }}
-        run: |
-          # Build the markdown bodies with printf so we don't have to worry
-          # about multi-line strings tripping YAML's literal-block indentation
-          # rules (heredocs would either break YAML or require dedenting).
-          printf '%s\n' \
-            "Still behind: ${COMMITS_BEHIND} commits." \
-            "Conflicting files: \`${CONFLICTING_FILES}\`" \
-            "Run \`./scripts/sync-upstream.sh\` locally to resolve." \
-            > /tmp/comment-body.md
-
-          printf '%s\n' \
-            "The daily upstream sync workflow detected conflicts that require manual resolution." \
-            "" \
-            "**Commits behind upstream/main:** ${COMMITS_BEHIND}" \
-            "**Conflicting files:** \`${CONFLICTING_FILES}\`" \
-            "" \
-            "### How to resolve" \
-            "" \
-            "Run the local sync script — it has policy-aware conflict resolution and a human-in-the-loop step:" \
-            "" \
-            '```bash' \
-            "git fetch upstream" \
-            "./scripts/sync-upstream.sh" \
-            '```' \
-            "" \
-            "See [\`CLAUDE.md\`](../blob/main/CLAUDE.md) → \"Conflict Resolution Strategy\" for the per-file policy (CLAUDE.md HEAD wins, README.md keeps vinchacho URLs, articles/ keeps oisee references, etc)." \
-            "" \
-            "This issue will be auto-commented if the situation persists, and can be closed once the sync is done." \
-            > /tmp/issue-body.md
-
-          # Avoid duplicate issues — search for an existing open one with the same title prefix
-          EXISTING=$(gh issue list --repo "$GH_REPO" \
-            --state open \
-            --search 'in:title "Manual upstream sync needed"' \
-            --json number --jq '.[0].number // empty')
-
-          if [ -n "$EXISTING" ]; then
-            echo "Existing open issue #$EXISTING already tracks manual sync — adding a comment"
-            gh issue comment "$EXISTING" --repo "$GH_REPO" --body-file /tmp/comment-body.md
-          else
-            gh issue create \
-              --repo "$GH_REPO" \
-              --title "Manual upstream sync needed ($COMMITS_BEHIND commits behind)" \
-              --body-file /tmp/issue-body.md
-            echo "Created tracking issue"
-          fi
-
       - name: Sync status summary
         if: always()
         env:
+          JOB_STATUS: ${{ job.status }}
           HAS_CHANGES: ${{ steps.check.outputs.has_changes }}
           MERGE_CLEAN: ${{ steps.merge.outputs.clean }}
           COMMITS_BEHIND: ${{ steps.check.outputs.commits_behind }}
@@ -197,12 +145,24 @@ jobs:
             echo ""
             if [ "$HAS_CHANGES" = "false" ]; then
               echo "✅ Fork is up to date with upstream/main"
-            elif [ "$MERGE_CLEAN" = "true" ]; then
+            elif [ "$MERGE_CLEAN" = "true" ] && [ "$JOB_STATUS" = "success" ]; then
               echo "✅ Clean merge — PR opened for $COMMITS_BEHIND commits"
-            else
-              echo "⚠️ Conflicts detected — issue opened for manual sync"
+            elif [ "$MERGE_CLEAN" = "false" ]; then
+              echo "⚠️ Manual sync needed: the merge has conflicts, no PR was opened"
               echo ""
               echo "**Commits behind:** $COMMITS_BEHIND"
               echo "**Conflicts:** \`$CONFLICTING_FILES\`"
+              echo ""
+              echo "Run \`./scripts/sync-upstream.sh\` locally. CLAUDE.md, \"Conflict Resolution Strategy\", has the per-file policy."
+            else
+              echo "❌ This run stopped early. See the failed step."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail when a manual sync is needed
+        if: steps.merge.outputs.clean == 'false'
+        env:
+          COMMITS_BEHIND: ${{ steps.check.outputs.commits_behind }}
+        run: |
+          echo "::error title=Manual upstream sync needed::${COMMITS_BEHIND} commits behind and the merge has conflicts. The run summary lists the files."
+          exit 1
