@@ -20,7 +20,7 @@ For Cloudification Repository lookups — exact JSON content URLs per target rel
 | 2. Read each object's source | `GetSource` (method-level for classes) | ask the user to paste from ADT |
 | 3. Pattern-scan for forbidden statements | `GrepPackage` (package scope) · `GrepObject` (single object) | scan the `GetSource` output by hand |
 | 4. Verify release state of every consumed SAP API | `GetAPIReleaseState` (object URI from `SearchObject`) | `RunQuery` on release-state views where the system exposes them; otherwise mark the finding *unverified* |
-| 5. Corroborate with ATC | `RunATCCheck` with a cloud-readiness variant (e.g. `ABAP_CLOUD_DEVELOPMENT_DEFAULT`) — confirm the variant exists via `GetATCCustomizing` first | `AnalyzeABAPCode` (offline abaplint — flags obsolete statements, cannot judge release state) |
+| 5. Corroborate with ATC | `RunATCCheck` with a cloud-readiness variant (e.g. `ABAP_CLOUD_DEVELOPMENT_DEFAULT`) — confirm the variant exists via `GetATCCustomizing` first | none — mark the finding *not corroborated by ATC* |
 | 6. Trace what a custom CDS view sits on | `GetCDSDependencies` | read the DDLS source and follow `select from` by hand |
 | 7. Prioritisation context (who uses the offender) | `FindReferences` · `GetCallersOf` | `GrepPackages` |
 

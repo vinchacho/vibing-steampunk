@@ -28,7 +28,7 @@ RAP is release-sensitive: `strict ( 2 );`, CDS view entities, and draft handling
 | Confirm nothing left inactive | GetInactiveObjects | — |
 | Publish OData endpoint | PublishServiceBinding | UnpublishServiceBinding to roll back |
 | Read-back for the design review | GetSource (DDLS / BDEF / SRVD / SRVB / CLAS) | none — without read-back the review rows are *not verified* |
-| Quality gate | SyntaxCheck, AnalyzeABAPCode, RunUnitTests, RunATCCheck (+ GetATCCustomizing for variant availability) | — |
+| Quality gate | SyntaxCheck, RunUnitTests, RunATCCheck (+ GetATCCustomizing for variant availability) | — |
 | Targeted post-scaffold fixes | EditSource, PrettyPrint | — |
 
 CLI alternative for batch deployment from local files: the `vsp` DSL importer with RAP ordering (`dsl.Import(...).RAPOrder()` — DDLS → BDEF → classes → SRVD), useful when the stack already exists as files.
@@ -106,7 +106,7 @@ Build order (matches the vsp RAP deploy order — tables → DDLS → BDEF → c
 | ABAP Unit skeleton with CDS test doubles present | GetSource(CLAS, include=testclasses) |
 | Everything active | GetInactiveObjects |
 
-Then run **RunATCCheck** on the package (confirm variant/check availability with **GetATCCustomizing** first) and **AnalyzeABAPCode** on the behavior pool. In the findings list, **sort tool-verifiable findings first** and label each one *confirmed by ATC* or *not raised by ATC* — the second label usually means the check is absent from the active variant, not that the finding is wrong.
+Then run **RunATCCheck** on the package (confirm variant/check availability with **GetATCCustomizing** first). In the findings list, **sort tool-verifiable findings first** and label each one *confirmed by ATC* or *not raised by ATC* — the second label usually means the check is absent from the active variant, not that the finding is wrong.
 
 ## Hard rules
 

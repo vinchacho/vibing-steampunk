@@ -10,12 +10,12 @@
 
 | Metric | Value |
 |--------|-------|
-| **Latest version** | v2.62.1 (upstream sync baseline, merged 2026-12-02; fork unreleased — no tags published on the fork) |
-| **Modes** | `hyperfocused` (1 universal tool, **default**) · `focused` (98 tools) · `expert` (148 tools); pinned in `internal/mcp/tools_parity_test.go` and enforced against the docs by `docs_parity_test.go` |
-| **Tests** | 2,410 `func Test` functions across 26 packages (incl. 59 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-12-02 |
+| **Latest version** | v2.62.1 + 180 commits (upstream sync baseline `ef90a07`, merged 2026-12-23; fork unreleased — no tags published on the fork) |
+| **Modes** | `hyperfocused` (1 universal tool, **default**) · `focused` (97 tools) · `expert` (148 tools); pinned in `internal/mcp/tools_parity_test.go` and enforced against the docs by `docs_parity_test.go` |
+| **Tests** | 2,588 `func Test` functions across 27 packages (incl. 59 integration tests behind the `integration` build tag) — `go test ./...` green as of 2026-12-23 |
 | **Platforms** | 6 release targets (`make build-all-all`; `build-all` builds 3) |
 | **Reports** | 193 in `reports/` (182 dated `YYYY-MM-DD-NNN-title.md` + 11 reference) |
-| **Sync** | 0 commits behind upstream `oisee/vibing-steampunk` (merged `c10a25c` / v2.62.1 on 2026-12-02) |
+| **Sync** | 0 commits behind upstream `oisee/vibing-steampunk` (merged `ef90a07` on 2026-12-23) |
 
 > Counts are code-derived (see "Reconciling counts" below). If a number here disagrees with the code, the code wins — re-measure, don't copy forward.
 
@@ -151,7 +151,7 @@ pkg/
   sapcompress/        SAP LZH and LZC decoders
   temse/  itf/        TemSe spool → lines; SAPscript ITF → Markdown
   ctxcomp/            Context compression (dep resolution for read)
-  abaplint/           ABAP lexer + parser + lint rules
+  abaplint/           ABAP lexer + statement parser
   dsl/  cache/  scripting/   Fluent API and YAML workflows; caches; Lua
   (the ABAP transpilers, ex-`vsp compile`, moved to github.com/oisee/abapiti)
 src/ + embedded/abap/ ZADT_VSP ABAP sources (embedded/ is generated from src/; CI fails on drift)
@@ -164,7 +164,6 @@ src/ + embedded/abap/ ZADT_VSP ABAP sources (embedded/ is generated from src/; C
 | Change help text | `internal/mcp/help/<topic>.txt`, then regenerate the help golden |
 | Touch SSO auth | `pkg/adt/sso*.go`, `cmd/vsp-sso/`, `cmd/vsp/sso.go` |
 | Add graph feature | `pkg/graph/`, `pkg/graph/adtsource/` |
-| Add lint rule | `pkg/abaplint/rules.go` |
 | Add integration test | `pkg/adt/integration_test.go` (honour `VSP_TEST_PACKAGE` / `VSP_TEST_TIMEOUT`) |
 | Change ZADT_VSP | `src/`, then regenerate `embedded/abap/`; keep the guard tests in `embedded/abap/*_test.go` pinning every refusal |
 
@@ -356,12 +355,12 @@ This allows AI-driven debugging without manual SAP GUI interaction.
 | Side-effects + LUW (Phase 1) | ✅ Extracts `CALL TRANSACTION`, `CALL TRANSFORMATION`, `LEAVE TO TRANSACTION` |
 | SAML SSO | ✅ `pkg/adt/saml_auth.go` — S/4HANA Public Cloud (PR #97) |
 | Package allowlist on mutations | ✅ `SAP_ALLOWED_PACKAGES` enforced on existing-object writes (PR #101) |
-| `AnalyzeABAPCode` tool | ✅ abaplint-based static analysis (PR #89) |
+| Native ABAP lint | Removed upstream on 2026-12-16 with `vsp lint` and `AnalyzeABAPCode` (a 13-rule partial port of abaplint). Use `SyntaxCheck` and `RunATCCheck` |
 | Slim V2 dead-code | ✅ Method-level with `--level` flag, TDEVC hierarchy resolution |
 | Package health MVP | ✅ `vsp health <package>` — `--details`, `--format md/html`, `--report` file output |
 | Browser auth | ✅ `pkg/adt/browser_auth.go` (chromedp-based interactive login) |
 | ABAP LSP server | ✅ `internal/lsp/` — online diagnostics, go-to-definition |
-| MCP handler domains | ✅ `cds`, `codeanalysis`, `gcts`, `graph`, `health`, `i18n`, `revisions`, `testing`, `transport_analysis` |
+| MCP handler domains | ✅ `cds`, `gcts`, `graph`, `health`, `i18n`, `revisions`, `testing`, `transport_analysis` |
 | `pkg/graph/` engine | 🚧 See Current Priorities |
 | AMDP Debugger | ⚠️ Experimental — upstream v2.44–2.46 added AMDP debugging over plain ADT (breakpoints fire, SQLScript variables, statement traces); table-variable values still unreliable |
 | UI5/BSP Mgmt | ⚠️ Partial — Read ops work; Create needs alternate API |

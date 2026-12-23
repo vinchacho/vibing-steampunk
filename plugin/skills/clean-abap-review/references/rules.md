@@ -22,9 +22,7 @@ plus the clean-core checks that matter for ABAP Cloud, in AI-enforceable form.
   cloud variant, or `RunQuery` against the release-state views where available)
   or mark the claim *unverified*.
 - Rules tagged `not ATC-checkable` are still real findings — they are design
-  judgments a reviewer must make; no tool will make them for you. Where noted,
-  `AnalyzeABAPCode` (vsp's embedded abaplint) can flag some of them locally
-  without a SAP system.
+  judgments a reviewer must make; no tool will make them for you.
 - All examples use synthetic `ZDEMO`/`$ZDEMO` identifiers. Substitute the
   system's real namespace when reviewing; never copy example names into
   production objects.
@@ -100,7 +98,7 @@ DATA line_count TYPE i.
 order      = order_reader->read_single( order_id ).
 line_count = lines( order-items ).
 ```
-**ATC**: not ATC-checkable (abaplint `prefer_inline` flags it via `AnalyzeABAPCode`)
+**ATC**: not ATC-checkable
 
 ## RULE: no-chained-declarations
 

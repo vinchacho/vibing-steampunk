@@ -132,7 +132,7 @@ GetDump(dump_id="...")
 
 ### Anytime: the static pass
 
-`RunATCCheck` (performance variant per Smart Defaults) and `AnalyzeABAPCode` flag perf anti-patterns for free — SELECT-in-loop, missing WHERE, obsolete constructs. They can't see data-dependent scans, but they're the cheapest corroboration for a rung-0 suspicion.
+`RunATCCheck` (performance variant per Smart Defaults) flags perf anti-patterns for free — SELECT-in-loop, missing WHERE, obsolete constructs. It can't see data-dependent scans, but it's the cheapest corroboration for a rung-0 suspicion.
 
 ---
 

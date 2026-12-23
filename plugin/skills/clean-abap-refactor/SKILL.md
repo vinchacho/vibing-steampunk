@@ -20,13 +20,12 @@ system profile is not optional decoration.
 | Enumerate a package target | **GetPackage** / **SearchObject** | ask the user which objects to include |
 | Find callers before touching a signature | **FindReferences** | **GetCallersOf**; if neither runs, **skip the change** |
 | Check for subclasses before adding FINAL | **GetTypeHierarchy** | **FindReferences** on the class; if unknown, skip |
-| Offline lint of proposed source | **AnalyzeABAPCode** | skip (advisory only) |
 | Dry-run refactored source before any write | **SyntaxCheck** (pass new source as `content`) | none — a write without a dry-run is not allowed |
 | Write back | **EditSource** (surgical, keeps `syntax_check=true`) / **WriteSource** (full replace) | hand the diff to the user to paste in ADT |
 | Read back after write | **GetSource** | **CompareSource** |
 | Activate | **Activate** | **ActivateMultiple** for mutually dependent objects |
 | Prove behavior preserved | **RunUnitTests** | none — report "no test evidence" honestly |
-| Final quality gate (optional) | **RunATCCheck** (variant from **GetATCCustomizing**) | **AnalyzeABAPCode** offline |
+| Final quality gate (optional) | **RunATCCheck** (variant from **GetATCCustomizing**) | skip and say so |
 | Release/API state of a used object | **GetAPIReleaseState** | **RunQuery** on release-state views; else mark *unverified* |
 
 ## Inputs
@@ -66,8 +65,7 @@ Accept any of the following. If nothing is provided, ask which target the user w
    **stop and ask** instead of guessing.
 6. **Dry-run before every write.** Run **SyntaxCheck** with the full refactored
    source as `content` — it validates without writing, so a broken refactor
-   never reaches the system. Optionally run **AnalyzeABAPCode** first for
-   offline feedback. Only after the dry-run passes may a write be proposed.
+   never reaches the system. Only after the dry-run passes may a write be proposed.
 7. **Show the diff and confirm per object.** Produce a per-method before/after
    diff, each change annotated with the rule name that motivated it. Ask for
    explicit confirmation **for this object** — a yes for a previous object is

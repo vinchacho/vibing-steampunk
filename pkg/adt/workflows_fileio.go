@@ -32,6 +32,12 @@ func (c *Client) RenameObject(ctx context.Context, objType CreatableObjectType, 
 		NewName:    newName,
 		ObjectType: string(objType),
 	}
+	var recovered bool
+	defer func() {
+		if recovered {
+			result.Message += " — " + sourceReadBackWarning
+		}
+	}()
 
 	// A function module is addressable only under its group, and unlike a
 	// deploy there is no filename to read it from — the caller passes a bare
@@ -152,17 +158,7 @@ func (c *Client) RenameObject(ctx context.Context, objType CreatableObjectType, 
 		}
 	}()
 
-	// The source goes to the new object's /source/main endpoint: a PUT of
-	// plain text to the object URL itself is not a source write.
-	newSourceURL, srcErr := c.buildSourceURL(objType, newName, parentName)
-	if srcErr != nil {
-		result.Errors = append(result.Errors, fmt.Sprintf("Failed to address the new object's source: %v", srcErr))
-		if unlockErr := c.releaseLockAfterFailure(ctx, newURL, lockResult.LockHandle); unlockErr != nil {
-			result.Errors = append(result.Errors, strandedLockAdvice(newURL, unlockErr))
-		}
-		return result, nil
-	}
-	err = c.UpdateSource(ctx, newSourceURL, newSource, lockResult.LockHandle, transport)
+	err = c.updateSourceAndRecord(ctx, newURL+"/source/main", newSource, lockResult.LockHandle, transport, &recovered)
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Failed to write source: %v", err))
 		return result, nil

@@ -111,7 +111,7 @@ For FUNC pass `parent`; for class test/local includes pass `include`. `GetRevisi
 
 - **Impact** — a changed DDLS/BDEF/SRVD can break consumers: `GetCDSImpactAnalysis` per changed CDS artifact; `GetCallersOf` / `FindReferences` for changed classes/FMs the user flags as risky. **Impact gate:** when the blast radius comes back high (many consumers, cross-package), read the key callers' source before endorsing any follow-up write or release — never wave a high-impact change through on counts alone.
 - **Boundaries** — CLI `vsp tr-boundaries <transport> [--format json]` reports cross-package boundary crossings introduced by the request (`vsp cr-boundaries <cr-id>` for a whole change request).
-- **Quality** — on `+atc`: `RunATCCheck` only on the changed objects, never the whole package. `AnalyzeABAPCode` is the cheaper offline pass. 0 findings on objects you did not check = **not checked, not clean** — say which objects were checked.
+- **Quality** — on `+atc`: `RunATCCheck` only on the changed objects, never the whole package. 0 findings on objects you did not check = **not checked, not clean** — say which objects were checked.
 - **Pre-release validity** — `SyntaxCheck` (read-only) on changed objects. `Activate`/`ActivateMultiple` mutate system state: only on explicit user request, never as part of the review.
 
 ## Step 6: Write the report

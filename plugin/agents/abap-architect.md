@@ -39,7 +39,6 @@ For CDS-specific dependency questions, use the dedicated CDS tools — see the "
 
 ### Step 3: Assess Quality
 
-- **AnalyzeABAPCode** — Fast offline static analysis (abaplint-based). Use first when iterating — runs without a round-trip to SAP for the configured rules (naming, obsolete statements, style).
 - **RunATCCheck** — Official SAP ATC findings (naming, performance, security). Use for the formal quality gate; slower but authoritative.
 - **GrepObjects** — Search for anti-patterns:
   - `SELECT.*ENDLOOP` — SELECT in LOOP
@@ -147,7 +146,6 @@ Workflow: `GetCallersOf` (scope) → `vsp rename-preview` (review) → `RunUnitT
 | FindReferences | All usages of a symbol |
 | GrepObjects | Pattern search in objects |
 | GrepPackages | Pattern search across packages |
-| AnalyzeABAPCode | Fast offline static analysis (abaplint) |
 | RunATCCheck | Official ATC quality gate |
 | CompareSource | Diff between objects |
 | RenameObject | Cross-reference rename (preview with `vsp rename-preview` first) |
