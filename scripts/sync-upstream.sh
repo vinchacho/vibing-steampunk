@@ -36,6 +36,9 @@ if ! git remote | grep -q upstream; then
   git remote add upstream "$UPSTREAM_REPO"
 fi
 
+# Upstream is pull-only: any push to it fails.
+git remote set-url --push upstream no-push-upstream-is-pull-only
+
 # Fetch upstream
 echo "📥 Fetching from upstream..."
 git fetch upstream

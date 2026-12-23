@@ -21,7 +21,7 @@ This directory contains tools to automate syncing your fork with the upstream `o
 The workflow at `.github/workflows/sync-upstream.yml` runs daily at 2 AM UTC and:
 
 1. ✅ Fetches upstream changes
-2. ✅ Attempts a clean merge; on conflicts the run fails and its summary lists the files to resolve locally
+2. ✅ Attempts a clean merge; if it needs a manual sync, the run stays green with a warning and its summary lists the files
 3. ✅ Fixes import paths (`oisee` → `vinchacho`)
 4. ✅ Runs `go mod tidy`
 5. ✅ Builds and tests

@@ -2,9 +2,12 @@ name: Sync with Upstream
 
 # Watches upstream oisee/vibing-steampunk and either:
 #   1. Opens a PR if the merge is clean (trivial sync), OR
-#   2. Fails with the conflicting files in the run summary if there are
-#      conflicts. The red run is the notification: issues are disabled on
-#      this fork, and trying to open one is what used to fail here.
+#   2. Finishes green with a warning and the reason in the run summary if
+#      the sync has to be done by hand: the merge has conflicts, or it
+#      changes workflow files, which this job's token may not push. Needing
+#      a manual sync is a normal outcome, not a failure of this job. (It
+#      used to open an issue, and issues are disabled on this fork.)
+# It goes red only when something breaks: the fetch, the build, the push.
 #
 # It does NOT try to auto-resolve conflicts. Conflict resolution is the
 # job of scripts/sync-upstream.sh run locally — see CLAUDE.md "Conflict
@@ -44,6 +47,8 @@ jobs:
       - name: Add upstream remote and fetch
         run: |
           git remote add upstream https://github.com/oisee/vibing-steampunk.git || true
+          # Upstream is pull-only: any push to it fails.
+          git remote set-url --push upstream no-push-upstream-is-pull-only
           git fetch upstream
 
       - name: Check for upstream changes
@@ -72,8 +77,16 @@ jobs:
         if: steps.check.outputs.has_changes == 'true'
         run: |
           if git merge upstream/main --no-edit; then
-            echo "clean=true" >> "$GITHUB_OUTPUT"
-            echo "Clean merge succeeded"
+            # GITHUB_TOKEN may not push commits that change workflow files.
+            WORKFLOWS=$(git diff --name-only ORIG_HEAD HEAD -- .github/workflows | tr '\n' ' ')
+            if [ -n "$WORKFLOWS" ]; then
+              echo "clean=false" >> "$GITHUB_OUTPUT"
+              echo "reason=no conflicts, but it changes workflow files, which this job may not push" >> "$GITHUB_OUTPUT"
+              echo "files=$WORKFLOWS" >> "$GITHUB_OUTPUT"
+            else
+              echo "clean=true" >> "$GITHUB_OUTPUT"
+              echo "Clean merge succeeded"
+            fi
           else
             echo "clean=false" >> "$GITHUB_OUTPUT"
             # Capture conflicting filenames as a single space-joined string.
@@ -81,7 +94,8 @@ jobs:
             # GITHUB_OUTPUT here and read it back via an env var below — never
             # interpolated directly into a shell command.
             CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
-            echo "conflicting_files=$CONFLICTS" >> "$GITHUB_OUTPUT"
+            echo "reason=the merge has conflicts" >> "$GITHUB_OUTPUT"
+            echo "files=$CONFLICTS" >> "$GITHUB_OUTPUT"
             echo "Merge has conflicts in: $CONFLICTS"
             git merge --abort
           fi
@@ -138,7 +152,8 @@ jobs:
           HAS_CHANGES: ${{ steps.check.outputs.has_changes }}
           MERGE_CLEAN: ${{ steps.merge.outputs.clean }}
           COMMITS_BEHIND: ${{ steps.check.outputs.commits_behind }}
-          CONFLICTING_FILES: ${{ steps.merge.outputs.conflicting_files }}
+          REASON: ${{ steps.merge.outputs.reason }}
+          FILES: ${{ steps.merge.outputs.files }}
         run: |
           {
             echo "## Upstream Sync Status"
@@ -148,10 +163,10 @@ jobs:
             elif [ "$MERGE_CLEAN" = "true" ] && [ "$JOB_STATUS" = "success" ]; then
               echo "✅ Clean merge — PR opened for $COMMITS_BEHIND commits"
             elif [ "$MERGE_CLEAN" = "false" ]; then
-              echo "⚠️ Manual sync needed: the merge has conflicts, no PR was opened"
+              echo "⚠️ Manual sync needed: $REASON. No PR was opened."
               echo ""
               echo "**Commits behind:** $COMMITS_BEHIND"
-              echo "**Conflicts:** \`$CONFLICTING_FILES\`"
+              echo "**Files:** \`$FILES\`"
               echo ""
               echo "Run \`./scripts/sync-upstream.sh\` locally. CLAUDE.md, \"Conflict Resolution Strategy\", has the per-file policy."
             else
@@ -159,10 +174,9 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Fail when a manual sync is needed
+      - name: Warn when a manual sync is needed
         if: steps.merge.outputs.clean == 'false'
         env:
           COMMITS_BEHIND: ${{ steps.check.outputs.commits_behind }}
-        run: |
-          echo "::error title=Manual upstream sync needed::${COMMITS_BEHIND} commits behind and the merge has conflicts. The run summary lists the files."
-          exit 1
+          REASON: ${{ steps.merge.outputs.reason }}
+        run: echo "::warning title=Manual upstream sync needed::${COMMITS_BEHIND} commits behind; ${REASON}. The run summary lists the files."
