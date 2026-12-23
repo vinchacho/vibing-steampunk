@@ -13,9 +13,8 @@ You are reviewing ABAP source code for compliance with the Clean ABAP rule set i
 |------|------------------|----------|
 | Read object source | **GetSource** (for classes: `GetObjectStructure` first, then method-level reads) | ask the user to paste the source |
 | Enumerate a package | **GetPackage** | **SearchObject** with a package-scoped pattern |
-| Run ATC | **RunATCCheck** | **AnalyzeABAPCode** (offline abaplint — weaker, but never invents ATC results) |
+| Run ATC | **RunATCCheck** | none — report the ATC pass as *not run*, never invent results |
 | Discover active ATC variant / available checks | **GetATCCustomizing** | state that the variant is unknown; do not guess |
-| Local static analysis (no SAP round-trip) | **AnalyzeABAPCode** | none |
 | Release / API state of a SAP object | **GetAPIReleaseState** | **RunQuery** on release-state views where available; otherwise mark *unverified* |
 | Blast radius of a Critical finding | **FindReferences**, **GetCallersOf** | **ListDependencies** |
 | Pattern search across a package | **GrepPackage** | **GrepObject** per object |
@@ -38,7 +37,7 @@ Accept any of the following. If none are provided, ask the user which they want.
 3. **Get the source.** If pasted inline, use it. If an object name was given, read it with GetSource — for a class, GetObjectStructure first for the shape, then read the includes/methods that matter rather than pulling the whole class.
 4. **Run the tools first, before the manual scan.**
    - **RunATCCheck** on the object. Record every finding with its check name and priority.
-   - **AnalyzeABAPCode** for the cheap local pass (naming, obsolete statements, common smells).
+   - **SyntaxCheck** for the cheap first pass.
    - If a rule's `**ATC**:` tag names a check that did not appear, use **GetATCCustomizing** to see whether the check is even in the active variant before drawing conclusions.
 5. **Scan the source against every rule.** Record each violation with: the rule name, the exact line or block, and a one-sentence diagnosis. Do not stop at what the tools flagged — the tools bound the *verified* set, not the *complete* set.
 6. **Reconcile.** For every finding whose rule carries an `**ATC**:` tag, label it ***confirmed by ATC*** (the check fired) or ***not raised by ATC*** (it did not — worth stating explicitly, since it usually means the check is missing from the active variant, not that the finding is wrong). Findings from rules tagged `not ATC-checkable` get no label. Tool-verifiable findings sort first within each severity.

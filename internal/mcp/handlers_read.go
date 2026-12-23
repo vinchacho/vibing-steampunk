@@ -82,6 +82,9 @@ func (s *Server) routeReadAction(ctx context.Context, action, objectType, object
 			return s.callHandler(ctx, s.handleGetTableContents, args)
 		case "COVERAGE":
 			args := map[string]any{"object_url": objectName}
+			if v, ok := params["timeout"]; ok {
+				args["timeout"] = v
+			}
 			if v, ok := getBoolParam(params, "include_dangerous"); ok {
 				args["include_dangerous"] = v
 			}
@@ -111,30 +114,19 @@ func (s *Server) routeReadAction(ctx context.Context, action, objectType, object
 		case objectType != "" && objectType != "TABL_CONTENTS" && objectName == "":
 			tableName = objectType
 		}
-		switch objectType {
-		case "TABL_CONTENTS":
-			args := map[string]any{"table_name": objectName}
+		// Explicit SQL belongs to the freestyle endpoint, even with a table target.
+		if sqlQuery != "" {
+			args := map[string]any{"sql_query": sqlQuery}
 			if v, ok := getFloatParam(params, "max_rows"); ok {
 				args["max_rows"] = v
 			}
 			if v, ok := getBoolParam(params, "all_rows"); ok {
 				args["all_rows"] = v
 			}
-			if sqlQuery != "" {
-				args["sql_query"] = sqlQuery
-			}
-			return s.callHandler(ctx, s.handleGetTableContents, args)
-		case "SQL", "":
-			if sqlQuery != "" {
-				args := map[string]any{"sql_query": sqlQuery}
-				if v, ok := getFloatParam(params, "max_rows"); ok {
-					args["max_rows"] = v
-				}
-				if v, ok := getBoolParam(params, "all_rows"); ok {
-					args["all_rows"] = v
-				}
-				return s.callHandler(ctx, s.handleRunQuery, args)
-			}
+			return s.callHandler(ctx, s.handleRunQuery, args)
+		}
+		if objectType == "TABL_CONTENTS" {
+			tableName = objectName
 		}
 		if tableName != "" {
 			args := map[string]any{"table_name": tableName}
@@ -143,9 +135,6 @@ func (s *Server) routeReadAction(ctx context.Context, action, objectType, object
 			}
 			if v, ok := getBoolParam(params, "all_rows"); ok {
 				args["all_rows"] = v
-			}
-			if sqlQuery != "" {
-				args["sql_query"] = sqlQuery
 			}
 			return s.callHandler(ctx, s.handleGetTableContents, args)
 		}

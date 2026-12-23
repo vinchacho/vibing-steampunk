@@ -180,6 +180,83 @@ ends with a stack read, every catch was thrown away. It serves the same document
 from the dispatcher instead. The shape is discovered once per session and
 remembered.
 
+#### Debugging a report without SAP GUI
+
+ADT breakpoints do not fire in stand-alone SAP GUI sessions (SAP Help,
+"Breakpoints Characteristics"; see #2). They do fire for ADT requests and for
+RFC sessions. So a report can be debugged without any GUI, and without a
+transaction code, by starting it in an RFC session a few seconds after an
+ADT request:
+
+1. `SetBreakpoint` on the report line.
+2. `RunClass` on a trigger class (below). It starts an asynchronous RFC and
+   returns at once.
+3. `DebuggerListen`. The RFC session runs the report and stops on the line.
+
+The report runs in an RFC session that was started by a request without SAP
+GUI, so it cannot show screens: no selection screen, no dialog box, no ALV
+grid. Dialog interactions over RFC need a caller with a SAP GUI window (ABAP
+Keyword Documentation, "RFC Dialog Interactions"). `SUBMIT ... AND RETURN`
+without `VIA SELECTION-SCREEN` skips the selection screen. When you are done,
+`DebuggerDetach` releases the stopped session.
+
+A remote-enabled function module (set *Remote-Enabled Module* in its
+attributes) that runs the report after a delay:
+
+```abap
+FUNCTION z_debug_submit_report
+  IMPORTING
+    VALUE(iv_report)  TYPE progname
+    VALUE(iv_variant) TYPE raldb_vari
+    VALUE(iv_delay)   TYPE i DEFAULT 8.
+
+  WAIT UP TO iv_delay SECONDS.
+  IF iv_variant IS INITIAL.
+    SUBMIT (iv_report) EXPORTING LIST TO MEMORY AND RETURN.
+  ELSE.
+    SUBMIT (iv_report) USING SELECTION-SET iv_variant
+           EXPORTING LIST TO MEMORY AND RETURN.
+  ENDIF.
+  CALL FUNCTION 'LIST_FREE_MEMORY'.
+ENDFUNCTION.
+```
+
+The trigger class:
+
+```abap
+CLASS zcl_debug_trigger DEFINITION PUBLIC FINAL CREATE PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES if_oo_adt_classrun.
+ENDCLASS.
+
+CLASS zcl_debug_trigger IMPLEMENTATION.
+  METHOD if_oo_adt_classrun~main.
+    CALL FUNCTION 'Z_DEBUG_SUBMIT_REPORT' STARTING NEW TASK 'ZDEBUG'
+      EXPORTING  iv_report = 'ZDEMO_REPORT' iv_variant = 'DEMO' iv_delay = 8
+      EXCEPTIONS communication_failure = 1
+                 system_failure        = 2.
+    out->write( |started ZDEMO_REPORT in an RFC session, sy-subrc = { sy-subrc }| ).
+  ENDMETHOD.
+ENDCLASS.
+```
+
+You do not declare `out`: it comes from the interface,
+`if_oo_adt_classrun_out` on newer releases and `if_oo_adt_intrnl_classrun` on
+older ones.
+
+Keep the delay longer than RunClass takes to return plus the start of
+DebuggerListen, and shorter than the listen timeout. Do not put a breakpoint
+in the trigger class: it would stop the classrun request itself and RunClass
+would wait until its timeout. Background jobs are not a substitute: ADT
+breakpoints do not stop them.
+
+If you want to debug a dialog in SAP GUI instead: entering
+`/n*SADT_START_TCODE D_AIE_TCODE=<tcode>;D_IDE_USER=<your user>` in the
+command field opens the transaction in a session that ADT breakpoints apply
+to (see #2). For a report without a transaction code, use `SA38` as the
+transaction and start the report from there. Only ADT breakpoints are
+loaded this way, a breakpoint set in SE38 is a separate mechanism.
+
 ### Debug from your editor (DAP)
 
 `vsp dap` is a Debug Adapter Protocol server on stdin/stdout. VS Code, nvim-dap,
@@ -619,7 +696,7 @@ vsp -s devsys git delete-objects --package '$ZDEMO' "PROG ZDEMO_REPORT" "CLAS ZC
 vsp -s devsys git delete-objects --package '$ZDEMO' --delete-repo "PROG ZDEMO_REPORT"   # and unregister its offline repository
 vsp -s devsys git object-versions --package '$ZDEMO' "CLAS ZCL_DEMO" --sha256          # read-only: the versions to expect
 vsp -s devsys git delete-objects --package '$ZDEMO' "CLAS ZCL_DEMO" \
-    --expect "CLAS ZCL_DEMO sha256=<from object-versions --sha256>"                     # only while it is still that version
+    --expect-version "CLAS ZCL_DEMO sha256=<from object-versions --sha256>"                   # only while it is still that version
 ```
 
 MCP: `system` with `git_import_zip` (`file_path` or `zip_base64`, `package`,
@@ -635,7 +712,8 @@ entry is left as it is. `overwrite` also needs deletes allowed
 (`--disallowed-ops` without `D`), since abapGit deletes and recreates an
 object whose type changed. Unmet requirements or APACK
 dependencies, an object of another package, a package move, potential data
-loss, an unsupported object type and table content refuse the import; a
+loss (unless each table is named with `--accept-data-loss TABL:ZNAME`, empty
+or not), an unsupported object type and table content refuse the import; a
 local object the zip does not have is never deleted. Before a byte is sent,
 vsp reads the zip's `.abapgit.xml` and folders and checks the target package
 and every package the zip maps to against `--allowed-packages`; ZADT_VSP
@@ -1423,7 +1501,7 @@ SAP(action="create", target="DEVC", params={"name": "$ZOZIK", "description": "Ne
 SAP(action="help",   target="debug")
 ```
 
-| Metric | Focused (98 tools) | Expert (148 tools) | Hyperfocused (1 tool) |
+| Metric | Focused (97 tools) | Expert (148 tools) | Hyperfocused (1 tool) |
 |--------|-------------------:|-------------------:|----------------------:|
 | MCP schema tokens | ~14,000 | ~40,000 | **~200** |
 | Reduction | — | — | **99.5%** |
@@ -1552,7 +1630,7 @@ Tokens:  22,612 total
   Pos match:   22,612 (100.0%)
 ```
 
-Zero dependencies, zero FFI. Pure Go, ~3.5M tokens/sec, ready for lint rules in Phase 2.
+Zero dependencies, zero FFI. Pure Go, ~3.5M tokens/sec, used by the statement parser, the dependency graph and context compression.
 
 ### ABAP LSP — Real-Time Diagnostics
 
@@ -1566,7 +1644,7 @@ The WASM/TypeScript/LLVM-to-ABAP transpilers (formerly `vsp compile`) now live i
 
 ### Full CLI Toolchain — SAP from the Terminal
 
-35+ commands. No SAP GUI, no Eclipse, no IDE. Most work with standard ADT; `lint`/`parse` work fully offline.
+35+ commands. No SAP GUI, no Eclipse, no IDE. Most work with standard ADT; `parse` works fully offline.
 
 ```bash
 # Package analysis
@@ -1588,7 +1666,6 @@ vsp graph where-used-config ZKEKEKE              # TVARVC readers (heuristic)
 vsp source CLAS ZCL_MY_CLASS                     # read source
 vsp source CLAS ZCL_MY_CLASS --method GET_DATA   # read single method
 vsp context CLAS ZCL_FOO --depth 2               # source + dependency contracts
-vsp analyze ZCL_MY_CLASS                         # 13 lint rules (offline)
 
 # Getting connected — before there is any config
 vsp detect sap.example.com                       # which port serves ADT, and the config to use
@@ -1630,14 +1707,13 @@ vsp install abapgit                              # install abapGit on SAP
 vsp install zadt-vsp                             # install ZADT_VSP handler
 
 # Offline tools
-vsp lint --file myclass.clas.abap                # offline ABAP linter
 vsp parse --stdin --format json < source.abap    # ABAP parser
 ```
 
 See **[CLI Guide](docs/cli-guide.md)** for the complete reference with feature requirements matrix.
 
 ### Other Highlights
-- **Lua Scripting Engine**: `vsp lua` — interactive REPL + scripts with 50+ SAP bindings. Query tables, lint code, parse ABAP, debug with breakpoints, record execution, replay state. See [example scripts](examples/scripts/).
+- **Lua Scripting Engine**: `vsp lua` — interactive REPL + scripts with 50+ SAP bindings. Query tables, parse ABAP, debug with breakpoints, record execution, replay state. See [example scripts](examples/scripts/).
 - **YAML Workflows**: `vsp workflow run pipeline.yaml` — CI/CD automation with variable substitution, step chaining, and error handling. See [example workflows](examples/workflows/).
 - **Bootstrap from CLI**: `vsp install abapgit` + `vsp install zadt-vsp` — deploy dependencies to SAP systems directly from the command line. No SAP GUI needed.
 
@@ -1655,7 +1731,6 @@ See **[CLI Guide](docs/cli-guide.md)** for the complete reference with feature r
 | **Transport History** | `vsp changelog` + `vsp changes` — transport correlation and CR-level grouping |
 | **API Surface** | `vsp api-surface` — Clean Core inventory: which standard APIs does your code use? |
 | **Graph Export** | 7 formats: mermaid, HTML, DOT (Graphviz), PlantUML, GraphML (Gephi), JSON, MD |
-| **Static Analysis** | `vsp analyze` — 13 lint rules in pure Go, no external dependencies |
 | **Hyperfocused Mode** | 1 universal SAP tool, **~200 tokens** vs ~40K for 148 tools |
 | **Context Compression** | Auto-compressed dependency contracts — 7–30x compression, built-in ABAP parser |
 | **Method-Level Surgery** | Read/edit individual methods — 95% token reduction vs full-class round-trips |
@@ -1839,6 +1914,10 @@ vsp -s a4h install list                           # show installable components
 vsp -s a4h transport list                         # list transports
 vsp -s a4h transport get A4HK900094               # transport details
 
+# A local ABAP server to try vsp against (open-steamgate; no SAP needed)
+vsp osd up                                        # pinned, verified, isolated; see "Run OSD Locally"
+vsp osd status / vsp osd env / vsp osd down
+
 # System management
 vsp systems                                       # list configured systems
 vsp config init                                   # create example configs
@@ -1858,6 +1937,28 @@ Graph-MVP highlights:
 - `SAP(action="analyze", params={"type":"co_change", ...})` for MCP co-change
 - `SAP(action="analyze", params={"type":"impact", ...})` for reverse dependency impact
 - `SAP(action="analyze", params={"type":"where_used_config", ...})` for MCP TVARVC usage
+
+### No SAP System? Run OSD Locally (`vsp osd`)
+
+[open-steamgate](https://github.com/oisee/open-steamgate) (OSD, MIT) is a local ABAP application server that speaks ADT, shipped as one binary. `vsp osd` runs it as a sidecar to try vsp against:
+
+```bash
+vsp osd up                       # download the pinned release, verify, start, wait for ready
+vsp osd up --name b --port 3031 --layer ./my-abapgit-folder   # a second instance, with a layer (folder or zip)
+vsp osd status                   # running? ready?
+eval "$(vsp osd env)"            # SAP_URL, SAP_USER=DEVELOPER, SAP_CLIENT=001, SAP_EXPECT=OSD.001/DEVELOPER
+vsp search 'ZCL_*'
+vsp osd down                     # stops only the process vsp started (see below)
+vsp osd up --fresh               # wipe the instance's state first
+```
+
+- The binary is the release pinned for the sidecar (`pkg/osd/pins/`, separate from CI's pin). It is downloaded over HTTPS into `<user cache dir>/vsp/osd/downloads/<tag>/` and must match both the release's `.sha256` and the sha256 committed in vsp. The download is never run. Each `up` copies it into a new 0700 directory, hashes the copy against the pin, and runs that copy. `--binary PATH` runs a copy of your own binary instead.
+- Each instance has its own state in `<user cache dir>/vsp/osd/instances/<name>/` (its own `XDG_DATA_HOME`, `HOME`, `TMPDIR` and database), so it never touches `~/.local/share/open-steamgate`. The binary gets only `PATH`, `LANG`, `LC_*`, `TZ` and what vsp sets, so tokens, SAP settings and cloud credentials stay out. `VSP_OSD_ROOT` moves the whole tree.
+- A cold start takes about 35 s, and a restart on existing state about 7 s.
+- **OSD has no logon check.** It listens on loopback only (127.0.0.1 and ::1), and on Linux vsp checks this after start and stops an instance that listens anywhere else. `--expose` sets `OSD_BIND=0.0.0.0`, and then anyone who can reach the port can use it with any user and password. Use it only on a network you trust.
+- `down` signals only the verified process. On Linux it signals through a pidfd and on Windows through a single process handle, so a reused PID is never hit. macOS and the BSDs have neither, so `down` re-checks the executable and the start time recorded at `up` immediately before each signal. There the race is narrowed, not closed.
+- vsp never edits your `.vsp.json`. `up` prints a system snippet to paste.
+- Live test, not run in CI: `go test -tags osdlive -run TestLive -v -timeout 15m ./pkg/osd/` (downloads about 110 MB; set `VSP_OSD_ROOT` to reuse the download).
 
 ### System Profiles (`.vsp.json`)
 
@@ -2427,7 +2528,7 @@ One axis, three values — `--mode` or `SAP_MODE`:
 
 ```mermaid
 graph LR
-    F["focused<br/>98 tools<br/>~14K tokens"] --> E["expert<br/>148 tools<br/>~40K tokens"]
+    F["focused<br/>97 tools<br/>~14K tokens"] --> E["expert<br/>148 tools<br/>~40K tokens"]
     E --> H["hyperfocused<br/>1 tool<br/>~200 tokens<br/><i>recommended</i>"]
     style H fill:#2d6a4f,color:#fff,stroke:#4ade80,stroke-width:2px
     style F fill:#264653,color:#fff
@@ -2436,7 +2537,7 @@ graph LR
 
 | Aspect | Focused | Expert | Hyperfocused (recommended) |
 |--------|:-:|:-:|:-:|
-| **Tools** | 98 essential | 148 complete | 1 universal `SAP()` |
+| **Tools** | 97 essential | 148 complete | 1 universal `SAP()` |
 | **Schema tokens** | ~14K | ~40K | **~200** |
 | **How AI calls it** | `GetSource(type, name)` | Same, + granular tools | `SAP(action, target, params)` |
 | **Documentation** | In tool schemas | In tool schemas | `SAP(action="help")` |
@@ -2445,7 +2546,7 @@ graph LR
 
 ```bash
 vsp --mode hyperfocused  # recommended — single SAP(action, target, params) tool
-vsp --mode focused       # 98 curated tools (individual tool names)
+vsp --mode focused       # 97 curated tools (individual tool names)
 vsp --mode expert        # all 148 tools individually
 ```
 
@@ -2661,6 +2762,23 @@ prints the same object as the MCP tool.
 
 See [ExecuteABAP Report](reports/2025-12-05-004-execute-abap-implementation.md) for details.
 
+## RunClass
+
+Run the `main` method of a class that implements `IF_OO_ADT_CLASSRUN`, the
+way F9 (Run as ABAP Application) does in Eclipse ADT. The answer is what the
+class wrote to the console.
+
+```
+RunClass:
+  class_name: ZCL_DEBUG_TRIGGER
+```
+
+RunClass executes code. `--read-only` and `--disallowed-ops W` refuse it, and
+with `--allowed-packages` the class has to be in an allowed package. Unlike
+ExecuteABAP it creates no temporary program and does not depend on ABAP Unit
+risk levels. In hyperfocused mode: `SAP(action="analyze", params={"type":
+"run_class", "class_name": "ZCL_DEBUG_TRIGGER"})`.
+
 ## ABAP Unit results
 
 `RunUnitTests` / `SAP(action="test")` answers JSON:
@@ -2717,7 +2835,7 @@ See [AI-Powered RCA Workflows](reports/2025-12-05-013-ai-powered-rca-workflows.m
 
 ## Tools Reference
 
-**Focused Mode Tools (98):**
+**Focused Mode Tools (97):**
 - **Search:** SearchObject, GrepObjects, GrepPackages
 - **Read:** GetSource, GetTable, GetTableContents, RunQuery, GetPackage, GetFunctionGroup, GetCDSDependencies
 - **Debugger:** DebuggerListen, DebuggerAttach, DebuggerDetach, DebuggerStep, DebuggerGetStack, DebuggerGetVariables, SetBreakpoint, GetBreakpoints, DeleteBreakpoint
@@ -2948,7 +3066,7 @@ vibing-steampunk/
 
 | Metric | Value |
 |--------|-------|
-| **Tools** | 148 expert, 98 focused, 1 universal |
+| **Tools** | 148 expert, 97 focused, 1 universal |
 | **Unit Tests** | 1354 (`go test ./... -list '.*'`; integration tests excluded by build tag) |
 | **Platforms** | 6 (Linux, macOS, Windows × amd64/arm64) |
 

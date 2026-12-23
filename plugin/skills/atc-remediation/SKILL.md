@@ -12,7 +12,7 @@ You take real ATC results from the connected SAP system, group them by check cat
 | Step | Primary vsp tool | Fallback |
 |------|------------------|----------|
 | Discover default variant + exemption reasons | GetATCCustomizing | ask the user for the variant name |
-| Run the ATC baseline | RunATCCheck (`object_url`, `variant`, `max_results`) | AnalyzeABAPCode (offline abaplint — label its findings *not raised by ATC*); last resort: ask the user to paste ADT results |
+| Run the ATC baseline | RunATCCheck (`object_url`, `variant`, `max_results`) | ask the user to paste ADT results |
 | Resolve a package scope to objects | GetPackage / SearchObject | GrepPackage for pattern-scoped subsets |
 | Resolve a transport scope to objects | GetTransportInfo / ListTransports | ask the user for the object list |
 | Read the offending source | GetSource (method-level for classes) | GrepObject to locate the finding's exact lines |

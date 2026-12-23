@@ -77,7 +77,7 @@ Show the complete generated include to the user and ask **"Write this to the sys
 
 ## Step 4 — Write, activate
 
-Optional pre-flight: **AnalyzeABAPCode** with `source=<generated include>` — fix findings before writing. Zero findings means the lint pass found nothing, not that the tests are correct.
+Optional pre-flight: **SyntaxCheck** with the generated include as `content` — fix errors before writing. A clean check means it compiles, not that the tests are correct.
 
 Choose the write path:
 

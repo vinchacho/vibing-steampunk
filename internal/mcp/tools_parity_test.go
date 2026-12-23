@@ -16,7 +16,7 @@ import (
 // cmd/vsp/main.go (the --mode flag help and the long usage) and README.md.
 const (
 	wantHyperfocusedTools = 1
-	wantFocusedTools      = 98
+	wantFocusedTools      = 97
 	wantExpertTools       = 148
 )
 
@@ -111,8 +111,8 @@ func TestWhitelistNamesSomethingThatExists(t *testing.T) {
 
 func TestUniversalToolReachesMostOfTheSurface(t *testing.T) {
 	// The README claims the single SAP() tool covers most of what the individual
-	// ones do. Some are genuinely unreachable through it — i18n, revision
-	// history, AnalyzeABAPCode — and the exact figure has not been measured
+	// ones do. Some are genuinely unreachable through it — i18n and revision
+	// history — and the exact figure has not been measured
 	// mechanically. Until it is, this records the surface it is measured
 	// against so the two cannot drift apart unnoticed.
 	expert := len(toolNames(serverForMode(t, "expert")))

@@ -166,6 +166,7 @@ var fakeSearchKinds = []struct{ collection, typ string }{
 	{"ddic/domains", "DOMA/DD"},
 	{"ddic/tables", "TABL/DT"},
 	{"ddic/ddl/sources", "DDLS/DF"},
+	{"ddic/ddlx/sources", "DDLX/EX"},
 	{"messageclass", "MSAG/N"},
 }
 
@@ -489,7 +490,7 @@ func kv(pairs ...any) map[string]any {
 // tables themselves.
 func (s *Server) tableCases() []actionCase {
 	analyze := s.AnalyzeTypes()
-	out := make([]actionCase, 0, len(analyze)+len(s.i18nTypes())+len(s.revisionTypes())+len(s.lintTypes()))
+	out := make([]actionCase, 0, len(analyze)+len(s.i18nTypes())+len(s.revisionTypes()))
 	for _, t := range analyze {
 		out = append(out, actionCase{Name: "SAP analyze type=" + t, Action: "analyze", Params: kv("type", t)})
 	}
@@ -505,9 +506,6 @@ func (s *Server) tableCases() []actionCase {
 	}
 	for op := range s.revisionTypes() {
 		out = append(out, actionCase{Name: "SAP revisions op=" + op, Action: "revisions", Target: "PROG ZDEMO_REPORT", Params: kv("op", op)})
-	}
-	for a := range s.lintTypes() {
-		out = append(out, actionCase{Name: "SAP " + a, Action: a})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -620,7 +618,6 @@ func routeTable(s *Server) map[string]routeFunc {
 		"routeDumpsAction":          s.routeDumpsAction,
 		"routeTracesAction":         s.routeTracesAction,
 		"routeSQLTraceAction":       s.routeSQLTraceAction,
-		"routeLintAction":           s.routeLintAction,
 		"routeAnalysisAction":       s.routeAnalysisAction,
 		"routeContextAction":        s.routeContextAction,
 		"routeServiceBindingAction": s.routeServiceBindingAction,

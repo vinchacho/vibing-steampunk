@@ -33,7 +33,7 @@ where there is no gateway.
   State         locals(), getVariable("LV_X"), setVariable("LV_X", "42"),
                 expand(id), getStack(), frame(stackUri)
   Recording     record(maxStops, withValues) -- one table per stop
-  Everything else: searchObject, getSource, runUnitTests, query, lint, ...
+  Everything else: searchObject, getSource, runUnitTests, query, parse, ...
 
 See examples/lua/ for a script that captures a unit and then changes its inputs.
 
@@ -51,13 +51,11 @@ Examples:
 }
 
 var (
-	luaExec    string
-	luaVerbose bool
+	luaExec string
 )
 
 func init() {
 	luaCmd.Flags().StringVarP(&luaExec, "exec", "e", "", "Execute Lua code directly")
-	luaCmd.Flags().BoolVarP(&luaVerbose, "verbose", "v", false, "Verbose output")
 
 	rootCmd.AddCommand(luaCmd)
 }
@@ -121,7 +119,7 @@ func runLua(cmd *cobra.Command, args []string) error {
 	})
 
 	// Set output for verbose mode
-	if luaVerbose {
+	if cfg.Verbose {
 		fmt.Fprintf(os.Stderr, "[LUA] Connected to: %s\n", cfg.BaseURL)
 		fmt.Fprintf(os.Stderr, "[LUA] Client: %s, Language: %s\n", cfg.Client, cfg.Language)
 	}
@@ -142,7 +140,7 @@ func runLua(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("script file not found: %s", scriptFile)
 		}
 
-		if luaVerbose {
+		if cfg.Verbose {
 			fmt.Fprintf(os.Stderr, "[LUA] Running script: %s\n", scriptFile)
 		}
 

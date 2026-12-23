@@ -148,18 +148,21 @@ func TestPackageExistsUsesDirectResource(t *testing.T) {
 	tests := []struct {
 		name       string
 		status     int
+		body       string
 		wantExists bool
 		wantErr    bool
 	}{
 		{name: "existing empty package", status: http.StatusOK, wantExists: true},
-		{name: "missing package", status: http.StatusNotFound},
+		// SAP's own 404 is an exception document; any other 404 means the
+		// release has no packages resource (TestPackageExists covers that).
+		{name: "missing package", status: http.StatusNotFound, body: resourceNotFound},
 		{name: "inconclusive server error", status: http.StatusInternalServerError, wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := &methodPathMock{routes: []routedResponse{
-				resp(http.MethodGet, "/packages/$SYNTHETIC", tt.status, "synthetic response"),
+				resp(http.MethodGet, "/packages/$SYNTHETIC", tt.status, tt.body),
 			}}
 			client := newReconcileClient(t, mock)
 			exists, err := client.PackageExists(context.Background(), "$SYNTHETIC")
