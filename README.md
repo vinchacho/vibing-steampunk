@@ -1485,7 +1485,7 @@ operation (`W`), while `vsp adt request` checks the same kind of request as an
 update (`U`). Both are refused under read-only, but they use different
 operation letters.
 
-**Build and transport:** `go.mod` pins `toolchain go1.26.8`. mcp-go v1.1.0
+**Build and transport:** `go.mod` pins `toolchain go1.26.12`. mcp-go v1.1.0
 answers 403 to a request from a loopback address that carries a non-loopback
 `Host` header (DNS-rebinding protection), so a reverse proxy on the same host
 must rewrite `Host` to reach vsp over HTTP.
@@ -2966,7 +2966,7 @@ Uses **ABAP SQL syntax**, not standard SQL:
 make build          # Current platform
 make build-all      # Common 3 platforms (build-all-all: all 6)
 
-# Test (go.mod pins toolchain go1.26.8)
+# Test (go.mod pins toolchain go1.26.12)
 go test ./...                              # Unit tests (1354)
 go test -tags=integration -v ./pkg/adt/    # Integration tests (34+)
 

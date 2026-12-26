@@ -57,7 +57,7 @@ Key flags: `--mode focused|expert|hyperfocused`, `--read-only`, `--allowed-packa
 
 **CI (inherited from upstream):**
 - **Blocking:** build, vet, tests (`-race`, shuffled), the correctness lint on new code (`.github/ci/lint.sh gate`), and the leak scan.
-- **Advisory:** full lint, complexity and token drift (`make metrics`), fuzz, and an integration run against the OSD SAP emulator (`.github/workflows/osd-integration.yml`).
+- **Advisory:** full lint, known vulnerabilities (`govulncheck`; a finding is a warning, not a failure), complexity and token drift (`make metrics`), fuzz, and an integration run against the OSD SAP emulator (`.github/workflows/osd-integration.yml`).
 - **Hooks:** opt-in, enabled with `git config core.hooksPath .githooks`. The pre-push hook runs the lint gate and the leak scan.
 - **Fork-only workflows:** `sync-upstream.yml` (daily upstream check), `claude.yml`.
 - **Lint locally on macOS:** `install-golangci-lint.sh` fetches the linux-amd64 binary only. Build the pinned version instead: `GOBIN=<dir> go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@<GOLANGCI_LINT_VERSION from ci.yml>`, then `PATH=<dir>:$PATH ./.github/ci/lint.sh gate <base>`. `lint.sh` refuses any other version.
