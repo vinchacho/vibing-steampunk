@@ -140,15 +140,33 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0}
 const $ = id => document.getElementById(id);
 let state = {}, srcCache = new Map(), busy = false;
 
+// The secret arrives in the link's fragment. Keep it for reloads of this tab
+// and take it out of the address bar, so it stays out of history and copies.
+let token = '';
+function takeToken(){
+  if (location.hash.length > 1) {
+    sessionStorage.setItem('vsp-token', location.hash.slice(1));
+    history.replaceState(null, '', location.pathname);
+  }
+  token = sessionStorage.getItem('vsp-token') || '';
+}
+takeToken();
+// A link pasted into a tab that already shows this page does not reload it.
+window.addEventListener('hashchange', () => { takeToken(); call('/api/state'); });
+async function api(path){
+  const r = await fetch(path, {method:'POST', headers:{'X-VSP-Token': token}});
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+
 async function call(path){
   if (busy) return;
   busy = true; document.body.style.cursor = 'progress';
   for (const b of ['setbp','run','listen','into','over','out','cont','detach']) $(b).disabled = true;
   try {
-    const r = await fetch(path, {method:'POST'});
-    state = await r.json();
+    state = await api(path);
     await render();
-  } catch (e) { note(String(e)); }
+  } catch (e) { note(e.message || String(e)); }
   finally { busy = false; document.body.style.cursor = ''; await buttons(); }
 }
 function note(t){ $('note').textContent = t || ''; }
@@ -206,8 +224,7 @@ async function showSource(object, hilite){
   if (!object) return;
   let src = srcCache.get(object);
   if (src === undefined) {
-    const r = await fetch('/api/source?object=' + encodeURIComponent(object));
-    const j = await r.json();
+    const j = await api('/api/source?object=' + encodeURIComponent(object));
     src = j.source || '';
     if (j.error) note(`source for ${j.name}: ${j.error}`);
     srcCache.set(object, src);
