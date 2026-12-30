@@ -273,6 +273,16 @@ func (t *TestRunner) runSingleTest(ctx context.Context, obj ObjectRef) TestResul
 	}
 	for _, class := range testResult.Classes {
 		failOn(class.Name, class.Alerts)
+		// Listed but refused, most often for its risk level: not a pass.
+		if adt.UnitTestClassNotRun(class) {
+			result.Success = false
+			if result.Error == "" {
+				result.Error = "ABAP Unit did not run test class " + class.Name
+				if len(class.Alerts) > 0 {
+					result.Error += ": " + class.Alerts[0].Title
+				}
+			}
+		}
 		classResult := TestClassResult{
 			Name:    class.Name,
 			Methods: make([]TestMethodResult, 0, len(class.TestMethods)),

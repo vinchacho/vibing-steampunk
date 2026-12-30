@@ -28,7 +28,10 @@ func TestFailIfTripsWhenNoMethodFailedButTheRunDid(t *testing.T) {
 		"program failure":    {run(alert("exception", "critical"), ""), "Demo alert"},
 		"class failure":      {run("", alert("exception", "critical")), "Demo alert"},
 		"run never happened": {`<html><body>Demo logon page</body></html>`, "Demo logon page"},
-		"warnings only":      {run(alert("warning", "tolerable"), alert("warning", "tolerable")), ""},
+		"class refused": {`<runResult><program name="ZCL_DEMO"><testClasses><testClass name="LTC_A">` + green + `</testClass><testClass name="LTC_DB">` +
+			alert("warning", "tolerable") + `</testClass></testClasses></program></runResult>`, "LTC_DB"},
+		"no test class": {`<runResult/>`, ""}, // most objects of a package have none
+		"warnings only": {run(alert("warning", "tolerable"), alert("warning", "tolerable")), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
