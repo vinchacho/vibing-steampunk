@@ -166,6 +166,9 @@ func (c *Client) GetMessageClassTexts(ctx context.Context, name, lang string) ([
 // package gate -- the gate's lookup inside a lock window would retire the
 // session the lock belongs to (#91).
 func (c *Client) WriteMessageClassTexts(ctx context.Context, name, lang string, texts []MessageClassMessage, lockHandle, transport string) (err error) {
+	if err := decodeNames(&name); err != nil {
+		return fmt.Errorf("WriteMessageClassTexts: %w", err)
+	}
 	name = strings.ToUpper(name)
 	lang = strings.ToUpper(lang)
 	objectURL := fmt.Sprintf("/sap/bc/adt/messageclass/%s", url.PathEscape(strings.ToLower(name)))

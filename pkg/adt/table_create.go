@@ -81,7 +81,9 @@ func ResolveCreateTableSpec(opts CreateTableOptions) (CreateTableOptions, error)
 func (c *Client) CreateTable(ctx context.Context, opts CreateTableOptions) error {
 	// Validate input first: the package default below is part of what the gate
 	// has to see.
-	opts.Name = strings.ToUpper(opts.Name)
+	if err := decodeNames(&opts.Name, &opts.Package); err != nil {
+		return fmt.Errorf("CreateTable: %w", err)
+	}
 	if opts.Name == "" || len(opts.Name) > 30 {
 		return fmt.Errorf("table name must be 1-30 characters")
 	}

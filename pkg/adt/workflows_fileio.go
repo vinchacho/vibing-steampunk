@@ -27,6 +27,10 @@ type RenameObjectResult struct {
 //
 // This is a destructive operation - use with caution!
 func (c *Client) RenameObject(ctx context.Context, objType CreatableObjectType, oldName, newName, packageName, transport string) (*RenameObjectResult, error) {
+	if err := decodeNames(&oldName, &newName, &packageName); err != nil {
+		return nil, fmt.Errorf("RenameObject: %w", err)
+	}
+
 	result := &RenameObjectResult{
 		OldName:    oldName,
 		NewName:    newName,

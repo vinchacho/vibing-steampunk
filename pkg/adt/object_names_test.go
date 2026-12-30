@@ -133,3 +133,55 @@ func TestObjectNamesDoNotPassThePackageGate(t *testing.T) {
 		}
 	}
 }
+
+// A create that fails is cleaned up by address. Were the escaped spelling sent
+// in the body and decoded in the address, SAP would refuse the odd name and the
+// cleanup would delete the object that already has the real one.
+func TestFailedCreateNeverDeletesAnExistingObject(t *testing.T) {
+	ctx := context.Background()
+	for name, create := range map[string]func(*Client, string) error{
+		"object": func(c *Client, n string) error {
+			return c.CreateObject(ctx, CreateObjectOptions{ObjectType: ObjectTypeClass, Name: n, Description: "demo", PackageName: "$TMP"})
+		},
+		"table": func(c *Client, n string) error {
+			return c.CreateTable(ctx, CreateTableOptions{Name: n, Description: "demo", Package: "$TMP",
+				Fields: []TableField{{Name: "ID", Type: "CHAR10", IsKey: true}}})
+		},
+		"function module": func(c *Client, n string) error {
+			_, err := c.CreateFunctionModule(ctx, CreateFunctionModuleOptions{Name: n, Group: "%2FDMO%2FGROUP", Description: "demo", PackageName: "$TMP"})
+			return err
+		},
+	} {
+		for _, n := range []string{"/DMO/DEMO", "%2FDMO%2FDEMO", "%2fdmo%2fdemo", "%252FDMO%252FDEMO"} {
+			var mu sync.Mutex
+			var harm []string
+			c, sent := wireLog(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete || r.Method == http.MethodPut || r.URL.Query().Get("_action") != "" {
+					mu.Lock()
+					harm = append(harm, r.Method+" "+r.URL.String())
+					mu.Unlock()
+				}
+				if r.Method != http.MethodPost {
+					return // it exists
+				}
+				body, _ := io.ReadAll(r.Body)
+				if strings.Contains(string(body), `adtcore:name="/DMO/DEMO"`) {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, "ExceptionResourceAlreadyExists: /DMO/DEMO already exists")
+					return
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, "invalid name")
+			})
+			if err := create(c, n); err == nil {
+				t.Errorf("%s %s: created", name, n)
+			}
+			if len(harm) != 0 {
+				t.Errorf("%s %s: touched the existing object: %v", name, n, harm)
+			}
+			if strings.Contains(n, "%25") && len(sent()) != 0 {
+				t.Errorf("%s %s: sent %v", name, n, sent())
+			}
+		}
+	}
+}

@@ -326,6 +326,9 @@ func (c *Client) cleanupPartialObject(ctx context.Context, objectURL, pkg, trans
 // enforces this by gating behind SAP_ENABLE_LOCK_ADMIN and by
 // refusing to touch objects whose package is not in the allowed list.
 func (c *Client) RecoverFailedCreate(ctx context.Context, opts CreateObjectOptions) *PartialCreateError {
+	if err := decodeNames(&opts.Name, &opts.PackageName, &opts.ParentName); err != nil {
+		return &PartialCreateError{OriginalErr: err, CleanupActions: []string{"nothing was sent"}}
+	}
 	objectURL := GetObjectURL(opts.ObjectType, opts.Name, opts.ParentName)
 	if objectURL == "" {
 		return &PartialCreateError{

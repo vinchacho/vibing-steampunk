@@ -64,6 +64,22 @@ func EscapeObjectName(name string) string {
 	return url.PathEscape(unescapeObjectName(name))
 }
 
+// decodeNames upper-cases the names of a create and decodes them once, in
+// place. A create names its object twice, raw in the request body and escaped
+// in the address it later fills, probes or, after a failure, deletes: both
+// must be made from the same name, or the cleanup can hit an object the create
+// never touched. No ABAP name has a percent sign, so one still there is refused.
+func decodeNames(names ...*string) error {
+	for _, n := range names {
+		raw := strings.ToUpper(unescapeObjectName(*n))
+		if strings.Contains(raw, "%") {
+			return fmt.Errorf("object name %q is not valid: it contains a percent sign", *n)
+		}
+		*n = raw
+	}
+	return nil
+}
+
 // GetClassIncludeURL returns the URL for a class include.
 // Supports namespaced classes like /UI5/CL_REPOSITORY_LOAD.
 func GetClassIncludeURL(className string, includeType ClassIncludeType) string {
