@@ -18,7 +18,12 @@ CLASS zcl_vsp_rfc_service DEFINITION
         dbfield    TYPE string,
         optional   TYPE rs38l_opti,
       END OF ty_param_info,
-      tt_param_info TYPE STANDARD TABLE OF ty_param_info WITH KEY parameter.
+      tt_param_info TYPE STANDARD TABLE OF ty_param_info WITH KEY parameter,
+      BEGIN OF ty_arg,
+        name TYPE string,
+        raw  TYPE string,
+      END OF ty_arg,
+      tt_arg TYPE STANDARD TABLE OF ty_arg WITH EMPTY KEY.
 
     METHODS handle_call
       IMPORTING is_message         TYPE zif_vsp_service=>ty_message
@@ -60,15 +65,45 @@ CLASS zcl_vsp_rfc_service DEFINITION
       IMPORTING is_param       TYPE ty_param_info
       RETURNING VALUE(ro_data) TYPE REF TO data.
 
-    METHODS param_present
-      IMPORTING iv_params         TYPE string
-                iv_name           TYPE string
-      RETURNING VALUE(rv_present) TYPE abap_bool.
+    "! Fills the parameters of one kind from the arguments and binds them.
+    "! The first argument that cannot be passed as given is the error.
+    METHODS bind_inputs
+      IMPORTING it_args         TYPE tt_arg
+                it_params       TYPE tt_param_info
+                iv_kind         TYPE i
+      CHANGING  ct_ptab         TYPE abap_func_parmbind_tab
+      RETURNING VALUE(rv_error) TYPE string.
 
-    METHODS extract_json
-      IMPORTING iv_params      TYPE string
-                iv_name        TYPE string
-      RETURNING VALUE(rv_json) TYPE string.
+    "! Splits a JSON object or array into its members, values as JSON text.
+    METHODS split_json
+      IMPORTING iv_json         TYPE string
+      EXPORTING et_args         TYPE tt_arg
+      RETURNING VALUE(rv_error) TYPE string.
+
+    METHODS read_json_value
+      IMPORTING iv_json       TYPE string
+      CHANGING  cv_pos        TYPE i
+      RETURNING VALUE(rv_raw) TYPE string.
+
+    METHODS skip_blanks
+      IMPORTING iv_json TYPE string
+      CHANGING  cv_pos  TYPE i.
+
+    METHODS unquote_json
+      IMPORTING iv_raw          TYPE string
+      RETURNING VALUE(rv_value) TYPE string.
+
+    METHODS fill_value
+      IMPORTING iv_raw          TYPE string
+                iv_path         TYPE string
+      CHANGING  cv_value        TYPE any
+      RETURNING VALUE(rv_error) TYPE string.
+
+    METHODS fill_elementary
+      IMPORTING iv_value        TYPE string
+                iv_path         TYPE string
+      CHANGING  cv_value        TYPE any
+      RETURNING VALUE(rv_error) TYPE string.
 
     METHODS extract_param
       IMPORTING iv_params       TYPE string
@@ -187,134 +222,86 @@ CLASS ZCL_VSP_RFC_SERVICE IMPLEMENTATION.
 
 
   METHOD handle_call.
-    DATA(lv_function) = extract_param( iv_params = is_message-params iv_name = 'function' ).
-    IF lv_function IS INITIAL.
-      rs_response = build_error( iv_id = is_message-id iv_code = 'MISSING_PARAM' iv_message = 'Parameter function is required' ).
-      RETURN.
-    ENDIF.
-    TRANSLATE lv_function TO UPPER CASE.
-
+    " Everything that can go wrong with an argument is found before the
+    " function is called: a call with other values than the caller gave
+    " must not run, let alone report success.
+    DATA lt_args TYPE tt_arg.
+    DATA lv_function TYPE string.
+    DATA lv_error TYPE string.
+    DATA lt_ptab TYPE abap_func_parmbind_tab.
+    DATA lt_etab TYPE abap_func_excpbind_tab.
     DATA lt_import TYPE tt_param_info.
     DATA lt_export TYPE tt_param_info.
     DATA lt_changing TYPE tt_param_info.
     DATA lt_tables TYPE tt_param_info.
 
-    IF get_func_interface( EXPORTING iv_function = CONV #( lv_function )
-                           IMPORTING et_import = lt_import et_export = lt_export
-                                     et_changing = lt_changing et_tables = lt_tables ) = abap_false.
-      rs_response = build_error( iv_id = is_message-id iv_code = 'FUNC_NOT_FOUND' iv_message = |Function { lv_function } not found| ).
+    TRY.
+        lv_error = split_json( EXPORTING iv_json = is_message-params IMPORTING et_args = lt_args ).
+        IF lv_error IS NOT INITIAL.
+          rs_response = build_error( iv_id = is_message-id iv_code = 'BAD_PARAM' iv_message = lv_error ).
+          RETURN.
+        ENDIF.
+
+        " The key 'function' in lower case is the function module; every
+        " other key names one of its parameters.
+        READ TABLE lt_args INTO DATA(ls_arg) WITH KEY name = 'function'.
+        IF sy-subrc = 0.
+          DELETE lt_args INDEX sy-tabix.
+          lv_function = to_upper( unquote_json( ls_arg-raw ) ).
+        ENDIF.
+        IF lv_function IS INITIAL.
+          rs_response = build_error( iv_id = is_message-id iv_code = 'MISSING_PARAM' iv_message = 'Parameter function is required' ).
+          RETURN.
+        ENDIF.
+
+        IF get_func_interface( EXPORTING iv_function = CONV #( lv_function )
+                               IMPORTING et_import = lt_import et_export = lt_export
+                                         et_changing = lt_changing et_tables = lt_tables ) = abap_false.
+          rs_response = build_error( iv_id = is_message-id iv_code = 'FUNC_NOT_FOUND' iv_message = |Function { lv_function } not found| ).
+          RETURN.
+        ENDIF.
+
+        DATA(lt_inputs) = lt_import.
+        APPEND LINES OF lt_changing TO lt_inputs.
+        APPEND LINES OF lt_tables TO lt_inputs.
+        LOOP AT lt_args ASSIGNING FIELD-SYMBOL(<ls_arg>).
+          <ls_arg>-name = to_upper( <ls_arg>-name ).
+          READ TABLE lt_inputs TRANSPORTING NO FIELDS WITH KEY parameter = <ls_arg>-name.
+          IF sy-subrc <> 0.
+            lv_error = |{ lv_function } has no input parameter { <ls_arg>-name }; it takes:|.
+            LOOP AT lt_inputs INTO DATA(ls_input).
+              lv_error = |{ lv_error } { ls_input-parameter }|.
+            ENDLOOP.
+            EXIT.
+          ENDIF.
+        ENDLOOP.
+
+        " An IMPORTING parameter of the function is EXPORTING for the caller.
+        IF lv_error IS INITIAL.
+          lv_error = bind_inputs( EXPORTING it_args = lt_args it_params = lt_import iv_kind = abap_func_exporting
+                                  CHANGING  ct_ptab = lt_ptab ).
+        ENDIF.
+        IF lv_error IS INITIAL.
+          lv_error = bind_inputs( EXPORTING it_args = lt_args it_params = lt_changing iv_kind = abap_func_changing
+                                  CHANGING  ct_ptab = lt_ptab ).
+        ENDIF.
+        IF lv_error IS INITIAL.
+          lv_error = bind_inputs( EXPORTING it_args = lt_args it_params = lt_tables iv_kind = abap_func_tables
+                                  CHANGING  ct_ptab = lt_ptab ).
+        ENDIF.
+      CATCH cx_root INTO DATA(lx_args).
+        lv_error = |The arguments could not be read: { lx_args->get_text( ) }|.
+    ENDTRY.
+    IF lv_error IS NOT INITIAL.
+      rs_response = build_error( iv_id = is_message-id iv_code = 'BAD_PARAM' iv_message = |{ lv_error } (the function was not called)| ).
       RETURN.
     ENDIF.
 
-    DATA lt_ptab TYPE abap_func_parmbind_tab.
-    DATA lt_etab TYPE abap_func_excpbind_tab.
-    DATA ls_ptab TYPE abap_func_parmbind.
-    DATA lo_data TYPE REF TO data.
-    DATA lv_val TYPE string.
-    FIELD-SYMBOLS <fs_val> TYPE any.
-
-    " Function's IMPORT params: we EXPORT values TO the function
-    LOOP AT lt_import INTO DATA(ls_imp).
-      CLEAR: ls_ptab, lo_data, lv_val.
-      lo_data = create_param_data( ls_imp ).
-      IF lo_data IS BOUND.
-        ASSIGN lo_data->* TO <fs_val>.
-        IF sy-subrc = 0.
-          " An elementary parameter takes its string as given, and a
-          " parameter that is present but empty is set to initial — that
-          " is how a default of 'X' is turned off. A structure or a table
-          " takes a JSON object or array, deserialized into it; assigning
-          " a string to a deep structure is a runtime error, not an
-          " exception, and dumped the handler.
-          IF cl_abap_typedescr=>describe_by_data( <fs_val> )->kind = cl_abap_typedescr=>kind_elem.
-            IF param_present( iv_params = is_message-params iv_name = CONV #( ls_imp-parameter ) ) = abap_true.
-              lv_val = extract_param( iv_params = is_message-params iv_name = CONV #( ls_imp-parameter ) ).
-              TRY.
-                  <fs_val> = lv_val.
-                CATCH cx_root.
-              ENDTRY.
-            ENDIF.
-          ELSE.
-            DATA(lv_json_in) = extract_json( iv_params = is_message-params iv_name = CONV #( ls_imp-parameter ) ).
-            IF lv_json_in IS NOT INITIAL.
-              TRY.
-                  /ui2/cl_json=>deserialize( EXPORTING json = lv_json_in pretty_name = /ui2/cl_json=>pretty_mode-none CHANGING data = <fs_val> ).
-                CATCH cx_root.
-              ENDTRY.
-            ENDIF.
-          ENDIF.
-        ENDIF.
-        ls_ptab-name = ls_imp-parameter.
-        ls_ptab-kind = abap_func_exporting.
-        ls_ptab-value = lo_data.
-        INSERT ls_ptab INTO TABLE lt_ptab.
-      ENDIF.
-    ENDLOOP.
-
-    " CHANGING params: bound the same way, filled from JSON when given.
-    " Unbound, a mandatory one fails the call.
-    LOOP AT lt_changing INTO DATA(ls_chg).
-      CLEAR: ls_ptab, lo_data.
-      lo_data = create_param_data( ls_chg ).
-      IF lo_data IS BOUND.
-        ASSIGN lo_data->* TO <fs_val>.
-        IF sy-subrc = 0.
-          IF cl_abap_typedescr=>describe_by_data( <fs_val> )->kind = cl_abap_typedescr=>kind_elem.
-            IF param_present( iv_params = is_message-params iv_name = CONV #( ls_chg-parameter ) ) = abap_true.
-              lv_val = extract_param( iv_params = is_message-params iv_name = CONV #( ls_chg-parameter ) ).
-              TRY.
-                  <fs_val> = lv_val.
-                CATCH cx_root.
-              ENDTRY.
-            ENDIF.
-          ELSE.
-            DATA(lv_chg_json) = extract_json( iv_params = is_message-params iv_name = CONV #( ls_chg-parameter ) ).
-            IF lv_chg_json IS NOT INITIAL.
-              TRY.
-                  /ui2/cl_json=>deserialize( EXPORTING json = lv_chg_json pretty_name = /ui2/cl_json=>pretty_mode-none CHANGING data = <fs_val> ).
-                CATCH cx_root.
-              ENDTRY.
-            ENDIF.
-          ENDIF.
-        ENDIF.
-        ls_ptab-name = ls_chg-parameter.
-        ls_ptab-kind = abap_func_changing.
-        ls_ptab-value = lo_data.
-        INSERT ls_ptab INTO TABLE lt_ptab.
-      ENDIF.
-    ENDLOOP.
-
     " Function's EXPORT params: we IMPORT values FROM the function
     LOOP AT lt_export INTO DATA(ls_exp).
-      CLEAR: ls_ptab, lo_data.
-      lo_data = create_param_data( ls_exp ).
+      DATA(lo_data) = create_param_data( ls_exp ).
       IF lo_data IS BOUND.
-        ls_ptab-name = ls_exp-parameter.
-        ls_ptab-kind = abap_func_importing.
-        ls_ptab-value = lo_data.
-        INSERT ls_ptab INTO TABLE lt_ptab.
-      ENDIF.
-    ENDLOOP.
-
-    " TABLES params: create internal tables
-    LOOP AT lt_tables INTO DATA(ls_tbl).
-      CLEAR: ls_ptab, lo_data.
-      lo_data = create_table_data( ls_tbl ).
-      IF lo_data IS BOUND.
-        DATA(lv_tab_json) = extract_json( iv_params = is_message-params iv_name = CONV #( ls_tbl-parameter ) ).
-        IF lv_tab_json IS NOT INITIAL.
-          ASSIGN lo_data->* TO FIELD-SYMBOL(<fs_tab_in>).
-          IF sy-subrc = 0.
-            TRY.
-                /ui2/cl_json=>deserialize( EXPORTING json = lv_tab_json pretty_name = /ui2/cl_json=>pretty_mode-none CHANGING data = <fs_tab_in> ).
-              CATCH cx_root.
-            ENDTRY.
-          ENDIF.
-        ENDIF.
-        ls_ptab-name = ls_tbl-parameter.
-        ls_ptab-kind = abap_func_tables.
-        ls_ptab-value = lo_data.
-        INSERT ls_ptab INTO TABLE lt_ptab.
+        INSERT VALUE #( name = ls_exp-parameter kind = abap_func_importing value = lo_data ) INTO TABLE lt_ptab.
       ENDIF.
     ENDLOOP.
 
@@ -570,7 +557,8 @@ CLASS ZCL_VSP_RFC_SERVICE IMPLEMENTATION.
     ENDIF.
 
     LOOP AT lt_import INTO DATA(ls_i).
-      INSERT VALUE #( parameter = ls_i-parameter kind = 'I' typ = ls_i-typ dbfield = ls_i-dbfield optional = ls_i-optional ) INTO TABLE et_import.
+      INSERT VALUE #( parameter = ls_i-parameter kind = 'I' typ = ls_i-typ dbfield = ls_i-dbfield
+                      optional = xsdbool( ls_i-optional = abap_true OR ls_i-default IS NOT INITIAL ) ) INTO TABLE et_import.
     ENDLOOP.
     LOOP AT lt_export INTO DATA(ls_e).
       INSERT VALUE #( parameter = ls_e-parameter kind = 'E' typ = ls_e-typ dbfield = ls_e-dbfield ) INTO TABLE et_export.
@@ -665,83 +653,380 @@ CLASS ZCL_VSP_RFC_SERVICE IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD param_present.
+  METHOD bind_inputs.
+    DATA lo_data TYPE REF TO data.
     DATA lv_name TYPE string.
-    lv_name = iv_name.
-    CONDENSE lv_name.
-    DATA(lv_key) = |"{ lv_name }":|.
-    FIND lv_key IN iv_params.
-    rv_present = boolc( sy-subrc = 0 ).
+    FIELD-SYMBOLS <fs_value> TYPE any.
+
+    LOOP AT it_params INTO DATA(ls_param).
+      lv_name = ls_param-parameter.
+      CONDENSE lv_name.
+      READ TABLE it_args INTO DATA(ls_arg) WITH KEY name = lv_name.
+      DATA(lv_given) = xsdbool( sy-subrc = 0 ).
+
+      " An optional parameter that was not given is not bound: bound with
+      " an initial value it would override the function's default. A TABLES
+      " parameter is always bound, as its rows are part of the answer.
+      IF lv_given = abap_false AND iv_kind <> abap_func_tables.
+        IF ls_param-optional = abap_true.
+          CONTINUE.
+        ENDIF.
+        rv_error = |Parameter { lv_name } is required|.
+        RETURN.
+      ENDIF.
+
+      IF iv_kind = abap_func_tables.
+        lo_data = create_table_data( ls_param ).
+      ELSE.
+        lo_data = create_param_data( ls_param ).
+      ENDIF.
+      IF lo_data IS NOT BOUND.
+        IF lv_given = abap_true.
+          rv_error = |Parameter { lv_name }: a value of its type could not be created|.
+          RETURN.
+        ENDIF.
+        CONTINUE.
+      ENDIF.
+
+      IF lv_given = abap_true.
+        ASSIGN lo_data->* TO <fs_value>.
+        rv_error = fill_value( EXPORTING iv_raw = ls_arg-raw iv_path = lv_name CHANGING cv_value = <fs_value> ).
+        IF rv_error IS NOT INITIAL.
+          RETURN.
+        ENDIF.
+      ENDIF.
+      INSERT VALUE #( name = ls_param-parameter kind = iv_kind value = lo_data ) INTO TABLE ct_ptab.
+    ENDLOOP.
   ENDMETHOD.
 
 
-  METHOD extract_json.
-    " The JSON object or array given for a parameter, as text: from the
-    " { or [ after the key to its matching close, strings and escapes
-    " honoured. Nothing when the parameter is absent or a scalar.
-    DATA lv_name TYPE string.
-    lv_name = iv_name.
-    CONDENSE lv_name.
-    DATA(lv_key) = |"{ lv_name }":|.
+  METHOD split_json.
     DATA lv_pos TYPE i.
-    FIND lv_key IN iv_params MATCH OFFSET lv_pos.
-    IF sy-subrc <> 0.
+    DATA ls_arg TYPE ty_arg.
+
+    CLEAR et_args.
+    DATA(lv_len) = strlen( iv_json ).
+    rv_error = 'Malformed JSON'.
+
+    skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+    IF lv_pos >= lv_len.
       RETURN.
     ENDIF.
-    DATA(lv_start) = lv_pos + strlen( lv_key ).
-    DATA(lv_len) = strlen( iv_params ).
-    DATA(lv_blank) = | { cl_abap_char_utilities=>cr_lf }{ cl_abap_char_utilities=>horizontal_tab }|.
-    WHILE lv_start < lv_len AND iv_params+lv_start(1) CO lv_blank.
-      lv_start = lv_start + 1.
-    ENDWHILE.
-    IF lv_start >= lv_len.
-      RETURN.
-    ENDIF.
-    DATA(lv_open) = iv_params+lv_start(1).
-    IF lv_open = '"'.
-      " A JSON text handed over as a string — a client that can only send
-      " strings — is unquoted and taken as it is.
-      DATA(lv_quoted) = extract_param( iv_params = iv_params iv_name = iv_name ).
-      REPLACE ALL OCCURRENCES OF '\"' IN lv_quoted WITH '"'.
-      REPLACE ALL OCCURRENCES OF '\\' IN lv_quoted WITH '\'.
-      DATA(lv_first) = COND string( WHEN lv_quoted IS NOT INITIAL THEN lv_quoted(1) ELSE '' ).
-      IF lv_first = '{' OR lv_first = '['.
-        rv_json = lv_quoted.
-      ENDIF.
-      RETURN.
-    ENDIF.
+    DATA(lv_open) = substring( val = iv_json off = lv_pos len = 1 ).
     IF lv_open <> '{' AND lv_open <> '['.
       RETURN.
     ENDIF.
-    DATA lv_depth TYPE i VALUE 0.
-    DATA lv_in_str TYPE abap_bool VALUE abap_false.
-    DATA lv_i TYPE i.
-    lv_i = lv_start.
-    WHILE lv_i < lv_len.
-      DATA(lv_ch) = iv_params+lv_i(1).
+    DATA(lv_close) = COND string( WHEN lv_open = '{' THEN '}' ELSE ']' ).
+    lv_pos = lv_pos + 1.
+    skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+
+    IF lv_pos < lv_len AND substring( val = iv_json off = lv_pos len = 1 ) = lv_close.
+      lv_pos = lv_pos + 1.
+    ELSE.
+      DO.
+        CLEAR ls_arg.
+        IF lv_open = '{'.
+          IF lv_pos >= lv_len OR substring( val = iv_json off = lv_pos len = 1 ) <> '"'.
+            RETURN.
+          ENDIF.
+          ls_arg-name = unquote_json( read_json_value( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ) ).
+          skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+          IF lv_pos >= lv_len OR substring( val = iv_json off = lv_pos len = 1 ) <> ':'.
+            RETURN.
+          ENDIF.
+          lv_pos = lv_pos + 1.
+          skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+        ENDIF.
+        ls_arg-raw = read_json_value( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+        IF ls_arg-raw IS INITIAL.
+          RETURN.
+        ENDIF.
+        APPEND ls_arg TO et_args.
+        skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+        IF lv_pos >= lv_len.
+          RETURN.
+        ENDIF.
+        DATA(lv_next) = substring( val = iv_json off = lv_pos len = 1 ).
+        lv_pos = lv_pos + 1.
+        IF lv_next = lv_close.
+          EXIT.
+        ELSEIF lv_next <> ','.
+          RETURN.
+        ENDIF.
+        skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+      ENDDO.
+    ENDIF.
+
+    skip_blanks( EXPORTING iv_json = iv_json CHANGING cv_pos = lv_pos ).
+    IF lv_pos = lv_len.
+      CLEAR rv_error.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD read_json_value.
+    " The JSON text of the value at the position, which moves behind it.
+    " Nothing when there is no complete value.
+    DATA lv_depth TYPE i.
+    DATA(lv_in_str) = abap_false.
+    DATA(lv_len) = strlen( iv_json ).
+    DATA(lv_from) = cv_pos.
+
+    WHILE cv_pos < lv_len.
+      DATA(lv_ch) = substring( val = iv_json off = cv_pos len = 1 ).
       IF lv_in_str = abap_true.
         IF lv_ch = '\'.
-          lv_i = lv_i + 1.
+          cv_pos = cv_pos + 1.
         ELSEIF lv_ch = '"'.
           lv_in_str = abap_false.
+          IF lv_depth = 0.
+            cv_pos = cv_pos + 1.
+            rv_raw = substring( val = iv_json off = lv_from len = cv_pos - lv_from ).
+            RETURN.
+          ENDIF.
         ENDIF.
-      ELSE.
-        CASE lv_ch.
-          WHEN '"'.
-            lv_in_str = abap_true.
-          WHEN '{' OR '['.
-            lv_depth = lv_depth + 1.
-          WHEN '}' OR ']'.
-            lv_depth = lv_depth - 1.
-            IF lv_depth = 0.
-              DATA(lv_count) = lv_i - lv_start + 1.
-              rv_json = iv_params+lv_start(lv_count).
+      ELSEIF lv_ch = '"'.
+        lv_in_str = abap_true.
+      ELSEIF lv_ch = '{' OR lv_ch = '['.
+        lv_depth = lv_depth + 1.
+      ELSEIF lv_depth = 0 AND ( lv_ch = ',' OR lv_ch = '}' OR lv_ch = ']' OR lv_ch CO | \t\r\n| ).
+        rv_raw = substring( val = iv_json off = lv_from len = cv_pos - lv_from ).
+        RETURN.
+      ELSEIF lv_ch = '}' OR lv_ch = ']'.
+        lv_depth = lv_depth - 1.
+        IF lv_depth = 0.
+          cv_pos = cv_pos + 1.
+          rv_raw = substring( val = iv_json off = lv_from len = cv_pos - lv_from ).
+          RETURN.
+        ENDIF.
+      ENDIF.
+      cv_pos = cv_pos + 1.
+    ENDWHILE.
+  ENDMETHOD.
+
+
+  METHOD skip_blanks.
+    DATA(lv_len) = strlen( iv_json ).
+    WHILE cv_pos < lv_len AND substring( val = iv_json off = cv_pos len = 1 ) CO | \t\r\n|.
+      cv_pos = cv_pos + 1.
+    ENDWHILE.
+  ENDMETHOD.
+
+
+  METHOD unquote_json.
+    " The text of a JSON string, escapes resolved. Built from substrings,
+    " which are strings: a character field would lose its blank.
+    DATA lv_off TYPE i VALUE 1.
+    DATA(lv_end) = strlen( iv_raw ) - 1.
+
+    WHILE lv_off < lv_end.
+      DATA(lv_hit) = find( val = iv_raw sub = '\' off = lv_off ).
+      IF lv_hit < 0.
+        rv_value = rv_value && substring( val = iv_raw off = lv_off len = lv_end - lv_off ).
+        RETURN.
+      ENDIF.
+      rv_value = rv_value && substring( val = iv_raw off = lv_off len = lv_hit - lv_off ).
+      DATA(lv_esc) = substring( val = iv_raw off = lv_hit + 1 len = 1 ).
+      lv_off = lv_hit + 2.
+      CASE lv_esc.
+        WHEN 'n'.
+          rv_value = rv_value && |\n|.
+        WHEN 'r'.
+          rv_value = rv_value && |\r|.
+        WHEN 't'.
+          rv_value = rv_value && |\t|.
+        WHEN 'b'.
+          rv_value = rv_value && cl_abap_char_utilities=>backspace.
+        WHEN 'f'.
+          rv_value = rv_value && cl_abap_char_utilities=>form_feed.
+        WHEN 'u'.
+          " Go sends & < > this way too, so this is not a rare case.
+          DATA(lv_char) = cl_abap_conv_in_ce=>uccp( to_upper( substring( val = iv_raw off = lv_off len = 4 ) ) ).
+          IF lv_char = space.
+            rv_value = rv_value && ` `.
+          ELSE.
+            rv_value = rv_value && lv_char.
+          ENDIF.
+          lv_off = lv_off + 4.
+        WHEN OTHERS.
+          rv_value = rv_value && lv_esc.
+      ENDCASE.
+    ENDWHILE.
+  ENDMETHOD.
+
+
+  METHOD fill_value.
+    " Sets a parameter, a field or a table line from JSON text. Names and
+    " values are checked at every level; /ui2/cl_json skips what it does
+    " not know or cannot convert, which is how arguments used to get lost.
+    DATA lt_args TYPE tt_arg.
+    DATA lr_line TYPE REF TO data.
+    DATA lv_text TYPE string.
+    FIELD-SYMBOLS <fs_comp> TYPE any.
+    FIELD-SYMBOLS <fs_table> TYPE ANY TABLE.
+    FIELD-SYMBOLS <fs_line> TYPE any.
+
+    CLEAR cv_value.
+    IF iv_raw = 'null'.
+      RETURN.
+    ENDIF.
+    DATA(lv_kind) = cl_abap_typedescr=>describe_by_data( cv_value )->kind.
+    DATA(lv_first) = substring( val = iv_raw off = 0 len = 1 ).
+
+    IF lv_kind = cl_abap_typedescr=>kind_elem.
+      IF lv_first = '{' OR lv_first = '['.
+        rv_error = |{ iv_path } takes a single value, not an object or a list|.
+        RETURN.
+      ELSEIF lv_first = '"'.
+        lv_text = unquote_json( iv_raw ).
+      ELSEIF iv_raw = 'true'.
+        lv_text = 'X'.
+      ELSEIF iv_raw <> 'false'.
+        lv_text = iv_raw.
+      ENDIF.
+      rv_error = fill_elementary( EXPORTING iv_value = lv_text iv_path = iv_path CHANGING cv_value = cv_value ).
+      RETURN.
+    ENDIF.
+
+    " JSON handed over inside a string, by a client that can only send
+    " strings. An empty string leaves the parameter initial.
+    IF lv_first = '"'.
+      lv_text = condense( val = unquote_json( iv_raw ) del = | \t\r\n| from = `` ).
+      IF lv_text IS INITIAL.
+        RETURN.
+      ENDIF.
+      IF substring( val = lv_text off = 0 len = 1 ) CO '{['.
+        rv_error = fill_value( EXPORTING iv_raw = lv_text iv_path = iv_path CHANGING cv_value = cv_value ).
+        RETURN.
+      ENDIF.
+    ENDIF.
+
+    CASE lv_kind.
+      WHEN cl_abap_typedescr=>kind_struct.
+        IF lv_first <> '{'.
+          rv_error = |{ iv_path } is a structure and takes a JSON object|.
+          RETURN.
+        ENDIF.
+      WHEN cl_abap_typedescr=>kind_table.
+        IF lv_first <> '['.
+          rv_error = |{ iv_path } is a table and takes a JSON array|.
+          RETURN.
+        ENDIF.
+      WHEN OTHERS.
+        rv_error = |{ iv_path } is a reference and cannot be passed|.
+        RETURN.
+    ENDCASE.
+
+    rv_error = split_json( EXPORTING iv_json = iv_raw IMPORTING et_args = lt_args ).
+    IF rv_error IS NOT INITIAL.
+      rv_error = |{ iv_path }: { rv_error }|.
+      RETURN.
+    ENDIF.
+
+    IF lv_kind = cl_abap_typedescr=>kind_struct.
+      LOOP AT lt_args INTO DATA(ls_arg).
+        DATA(lv_name) = to_upper( ls_arg-name ).
+        UNASSIGN <fs_comp>.
+        IF lv_name IS NOT INITIAL.
+          ASSIGN COMPONENT lv_name OF STRUCTURE cv_value TO <fs_comp>.
+        ENDIF.
+        IF <fs_comp> IS NOT ASSIGNED.
+          rv_error = |{ iv_path } has no field { lv_name }|.
+          RETURN.
+        ENDIF.
+        rv_error = fill_value( EXPORTING iv_raw = ls_arg-raw iv_path = |{ iv_path }-{ lv_name }| CHANGING cv_value = <fs_comp> ).
+        IF rv_error IS NOT INITIAL.
+          RETURN.
+        ENDIF.
+      ENDLOOP.
+      RETURN.
+    ENDIF.
+
+    ASSIGN cv_value TO <fs_table>.
+    DATA lv_row TYPE i.
+    LOOP AT lt_args INTO ls_arg.
+      lv_row = lv_row + 1.
+      CREATE DATA lr_line LIKE LINE OF <fs_table>.
+      ASSIGN lr_line->* TO <fs_line>.
+      rv_error = fill_value( EXPORTING iv_raw = ls_arg-raw iv_path = |{ iv_path }[{ lv_row }]| CHANGING cv_value = <fs_line> ).
+      IF rv_error IS NOT INITIAL.
+        RETURN.
+      ENDIF.
+      INSERT <fs_line> INTO TABLE <fs_table>.
+      IF sy-subrc <> 0.
+        rv_error = |{ iv_path }[{ lv_row }] repeats the key of another row|.
+        RETURN.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD fill_elementary.
+    " Only a value the field holds unchanged is set. MOVE would cut a text,
+    " round a number and drop letters from a NUMC without a word. The
+    " message names the field, never the value: it may be a password.
+    DATA lv_number TYPE decfloat34.
+    DATA lv_text TYPE string.
+
+    CLEAR cv_value.
+    IF iv_value IS INITIAL.
+      RETURN.
+    ENDIF.
+    DATA(lo_type) = cl_abap_typedescr=>describe_by_data( cv_value ).
+    DATA(lv_chars) = lo_type->length / cl_abap_char_utilities=>charsize.
+    lv_text = iv_value.
+
+    TRY.
+        CASE lo_type->type_kind.
+          WHEN cl_abap_typedescr=>typekind_char.
+            lv_text = shift_right( val = lv_text sub = ` ` ).
+            IF strlen( lv_text ) > lv_chars.
+              rv_error = |{ iv_path } holds { lv_chars } characters, the value has { strlen( lv_text ) }|.
               RETURN.
             ENDIF.
+            cv_value = lv_text.
+          WHEN cl_abap_typedescr=>typekind_num.
+            IF lv_text CN '0123456789' OR strlen( lv_text ) > lv_chars.
+              rv_error = |{ iv_path } takes up to { lv_chars } digits|.
+              RETURN.
+            ENDIF.
+            cv_value = lv_text.
+          WHEN cl_abap_typedescr=>typekind_date.
+            REPLACE ALL OCCURRENCES OF '-' IN lv_text WITH ''.
+            IF lv_text CN '0123456789' OR strlen( lv_text ) <> 8.
+              rv_error = |{ iv_path } takes a date as YYYYMMDD|.
+              RETURN.
+            ENDIF.
+            cv_value = lv_text.
+          WHEN cl_abap_typedescr=>typekind_time.
+            REPLACE ALL OCCURRENCES OF ':' IN lv_text WITH ''.
+            IF lv_text CN '0123456789' OR strlen( lv_text ) <> 6.
+              rv_error = |{ iv_path } takes a time as HHMMSS|.
+              RETURN.
+            ENDIF.
+            cv_value = lv_text.
+          WHEN cl_abap_typedescr=>typekind_hex OR cl_abap_typedescr=>typekind_xstring.
+            lv_text = to_upper( lv_text ).
+            IF lv_text CN '0123456789ABCDEF' OR strlen( lv_text ) MOD 2 <> 0
+                OR ( lo_type->type_kind = cl_abap_typedescr=>typekind_hex AND strlen( lv_text ) > 2 * lo_type->length ).
+              rv_error = |{ iv_path } takes bytes as hexadecimal digits, no more than it holds|.
+              RETURN.
+            ENDIF.
+            cv_value = lv_text.
+          WHEN cl_abap_typedescr=>typekind_int OR cl_abap_typedescr=>typekind_int1 OR cl_abap_typedescr=>typekind_int2
+              OR cl_abap_typedescr=>typekind_int8 OR cl_abap_typedescr=>typekind_packed
+              OR cl_abap_typedescr=>typekind_decfloat16 OR cl_abap_typedescr=>typekind_decfloat34.
+            lv_number = lv_text.
+            cv_value = lv_number.
+            IF cv_value <> lv_number.
+              rv_error = |{ iv_path } cannot hold this number exactly|.
+            ENDIF.
+          WHEN OTHERS.
+            cv_value = lv_text.
         ENDCASE.
-      ENDIF.
-      lv_i = lv_i + 1.
-    ENDWHILE.
+      CATCH cx_root.
+        rv_error = |{ iv_path } does not take this value|.
+    ENDTRY.
   ENDMETHOD.
 
 

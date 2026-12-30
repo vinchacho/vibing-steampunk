@@ -178,19 +178,22 @@ func (s *Server) handleCallRFC(ctx context.Context, request mcp.CallToolRequest)
 	switch raw := request.GetArguments()["params"].(type) {
 	case string:
 		if raw != "" {
-			if err := json.Unmarshal([]byte(raw), &params); err != nil {
+			// UseNumber: a float64 would change a number of more than 15 digits.
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.UseNumber()
+			err := dec.Decode(&params)
+			if err == nil && dec.More() {
+				err = fmt.Errorf("text after the object")
+			}
+			if err != nil {
 				return newToolResultError(fmt.Sprintf("Invalid params JSON: %v", err)), nil
 			}
 		}
 	case map[string]any:
 		params = raw
-	}
-	for k, v := range params {
-		switch v.(type) {
-		case string, map[string]any, []any, nil:
-		default:
-			params[k] = fmt.Sprintf("%v", v)
-		}
+	case nil:
+	default:
+		return newToolResultError("params must be a JSON object"), nil
 	}
 
 	// Ensure WebSocket client is connected

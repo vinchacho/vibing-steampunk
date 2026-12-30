@@ -115,7 +115,7 @@
             "type": "string"
           },
           "params": {
-            "description": "JSON object with function parameters (e.g., '{\"IV_PARAM\":\"value\"}')",
+            "description": "JSON object with function parameters (e.g., '{\"IV_PARAM\":\"value\",\"IS_STRUC\":{\"FIELD\":1}}'). Leave a parameter out to keep the function's default; an unknown name or a value that does not fit is refused before the call",
             "type": "string"
           }
         },

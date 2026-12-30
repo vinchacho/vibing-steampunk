@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,8 +24,10 @@ type RFCResult struct {
 // CallRFC calls a function module through ZADT_VSP's CALL FUNCTION
 // bridge — any function module, remote-enabled or not. A string value
 // goes to an elementary parameter as given (present and empty sets it to
-// initial, which is how a default of 'X' is turned off); a map or slice
-// goes to a structure or table as JSON, deserialized on the ABAP side.
+// initial, which is how a default of 'X' is turned off); a number or a bool
+// as ABAP writes it; a map or slice goes to a structure or table as JSON.
+// nil means not given. The bridge refuses, before it calls the function, an
+// argument it cannot pass as it is.
 func (c *DebugWebSocketClient) CallRFC(ctx context.Context, function string, params map[string]any) (*RFCResult, error) {
 	if !c.IsConnected() {
 		return nil, fmt.Errorf("not connected")
@@ -32,11 +36,9 @@ func (c *DebugWebSocketClient) CallRFC(ctx context.Context, function string, par
 	id := c.GenerateID("rfc")
 
 	// Build params as proper object (not JSON string)
-	paramsObj := map[string]any{
-		"function": function,
-	}
-	for k, v := range params {
-		paramsObj[k] = v
+	paramsObj, err := rfcCallParams(function, params)
+	if err != nil {
+		return nil, err
 	}
 
 	rawMsg := map[string]any{
@@ -64,6 +66,56 @@ func (c *DebugWebSocketClient) CallRFC(ctx context.Context, function string, par
 		return nil, err
 	}
 	return &result, nil
+}
+
+// rfcCallParams builds the params object of a call: the function under
+// "function", its parameters in upper case, as SAP names them.
+func rfcCallParams(function string, params map[string]any) (map[string]any, error) {
+	out := map[string]any{"function": function}
+	for k, v := range params {
+		name := strings.ToUpper(strings.TrimSpace(k))
+		if name == "" {
+			return nil, fmt.Errorf("a parameter has no name")
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("parameter %s is given twice", name)
+		}
+		if v == nil {
+			continue
+		}
+		value, err := rfcScalar(v)
+		if err != nil {
+			return nil, fmt.Errorf("parameter %s: %w", name, err)
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
+// rfcScalar writes a number or a bool as ABAP reads it: digits without an
+// exponent, 'X' or blank. Anything else is returned as it came.
+func rfcScalar(v any) (any, error) {
+	switch n := v.(type) {
+	case bool:
+		if n {
+			return "X", nil
+		}
+		return "", nil
+	case json.Number:
+		if !strings.ContainsAny(n.String(), "eE") {
+			return n.String(), nil
+		}
+		f, err := n.Float64()
+		if err != nil {
+			return nil, err
+		}
+		return strconv.FormatFloat(f, 'f', -1, 64), nil
+	case float64:
+		return strconv.FormatFloat(n, 'f', -1, 64), nil
+	case int:
+		return strconv.Itoa(n), nil
+	}
+	return v, nil
 }
 
 // RunReport executes a report via background job (RFC domain, runReport action).
