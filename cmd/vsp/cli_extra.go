@@ -744,8 +744,8 @@ func runGraph(cmd *cobra.Command, args []string) error {
 	name := strings.ToUpper(args[1])
 	direction, _ := cmd.Flags().GetString("direction")
 
-	// Build object URI (url.PathEscape handles namespaced objects like /UI5/CL_REPOSITORY)
-	encodedName := url.PathEscape(strings.ToLower(name))
+	// Build object URI, escaped for namespaced objects like /UI5/CL_REPOSITORY
+	encodedName := adt.EscapeObjectName(strings.ToLower(name))
 	var objURI string
 	switch objType {
 	case "CLAS":

@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/vinchacho/vibing-steampunk/pkg/adt"
 )
 
 // buildObjectURL constructs an ADT object URL from type and name.
 func buildObjectURL(objType, name string) string {
-	name = strings.ToLower(name)
+	name = adt.EscapeObjectName(strings.ToLower(name))
 	switch objType {
 	case "CLAS":
 		return fmt.Sprintf("/sap/bc/adt/oo/classes/%s", name)

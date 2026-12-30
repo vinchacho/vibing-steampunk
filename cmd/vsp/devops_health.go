@@ -248,7 +248,7 @@ func collectPackageTestsWithDetails(ctx context.Context, client *adt.Client, pkg
 	totalClasses, totalMethods, totalAlerts := 0, 0, 0
 	var missed []adt.Unsearched
 	for _, p := range packages {
-		objectURL := fmt.Sprintf("/sap/bc/adt/packages/%s", p)
+		objectURL := adt.GetObjectURL(adt.ObjectTypePackage, p, "")
 		result, err := client.RunUnitTests(ctx, objectURL, nil)
 		if err != nil {
 			// packages_scanned used to count this one, so a run that reached
@@ -300,7 +300,7 @@ func collectObjectATCCLI(ctx context.Context, client *adt.Client, objType, objNa
 }
 
 func collectPackageATCWithDetails(ctx context.Context, client *adt.Client, pkg string) (cliHealthSignal, *adt.ATCWorklist) {
-	objectURL := fmt.Sprintf("/sap/bc/adt/packages/%s", strings.ToUpper(pkg))
+	objectURL := adt.GetObjectURL(adt.ObjectTypePackage, pkg, "")
 	result, err := client.RunATCCheck(ctx, objectURL, "", 200)
 	if err != nil {
 		return cliHealthSignal{Status: "ERROR", Details: map[string]any{"message": err.Error()}}, nil

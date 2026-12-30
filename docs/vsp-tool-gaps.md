@@ -10,18 +10,13 @@ Names are synthetic: `/NS/CL_FOO`, `ZCL_DEMO_*`, `devsys`, `TR-EXAMPLE`.
 
 ## A. Name normalisation
 
-Namespaced names (`/NS/…`) are encoded zero times on some paths and twice on others, so each command needs a different spelling and the wrong one gives a 404. **Fix:** one helper that decodes once and encodes once, used by every CLI and ADT URL builder.
+**Status (2026-12-30):** fixed on the fork by `adt.EscapeObjectName` (decode once, encode once), checked against a mock server and not yet on a live system: G3, G9, G12, G13, G31, G32, G41, G55, and `EditSource` on `…/includes/testclasses/source/main`. Plain `/NS/…` and encoded `%2FNS%2F…` names now both work in these commands.
+
+Still open:
 
 | Gap | Symptom | Location on `main` |
 |---|---|---|
-| G3, G9, G13, G31 | CLI `source edit`, `atc`, `test`, `health` build `//ns/cl_foo` (404, `uriMappingError`) or need the pre-encoded name, while `source read` needs the plain one | `cmd/vsp/devops.go:9` `buildObjectURL` (lowercases, no `PathEscape`); callers `devops_source.go:173`, `devops_atc.go:42`, `devops_unittest.go:65`, `devops_health.go:222,289` |
-| G55 | `vsp test --package /NS/PKG` prints "No test classes found"; the encoded form works | `cmd/vsp/devops_unittest.go:56` |
-| G32 | `source read CLAS %2FNS%2FCL_FOO` double-encodes (`%252F`, 404) | `pkg/adt/objects_read.go:73-78` `GetClass` escapes without unescaping first |
-| G12, G41 | `CreateTable` on `/NS/ZDEMO_TAB` creates the shell, then the lock 404s at `/ddic/tables//ns/zdemo_tab`; an empty inactive table remains | `pkg/adt/table_create.go:150` (no `PathEscape`) |
 | Lock key case | `LockObject` on the upper-case-encoded URL gives a handle that `UpdateClassInclude` rejects (423); the lower-case form works | `pkg/adt/lock.go:84` |
-| Include URL form | `EditSource` on `…/includes/testclasses/source/main` misreads the include | `pkg/adt/workflows_edit.go:252` |
-
-**Workaround until fixed:** plain `/NS/…` for `source read|write`, encoded `%2FNS%2F…` for `atc`, `test`, `source edit`; check a 404 URL for `%252F` (twice) or `//ns/` (never).
 
 ## B. Class write integrity
 

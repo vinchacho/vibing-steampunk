@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -124,7 +123,7 @@ func (c *Client) CompareVersions(ctx context.Context, objectType, name string, v
 // Programs and other source objects use /source/main/versions.
 // Interfaces also use /includes/main/versions (same pattern as classes).
 func (c *Client) resolveRevisionURL(objectType, name string, opts *GetSourceOptions) (string, error) {
-	encodedName := url.PathEscape(name)
+	encodedName := EscapeObjectName(name)
 
 	switch objectType {
 	case "PROG":
@@ -143,7 +142,7 @@ func (c *Client) resolveRevisionURL(objectType, name string, opts *GetSourceOpti
 		if opts.Parent == "" {
 			return "", fmt.Errorf("parent (function group name) is required for FUNC type")
 		}
-		encodedParent := url.PathEscape(strings.ToUpper(opts.Parent))
+		encodedParent := EscapeObjectName(strings.ToUpper(opts.Parent))
 		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s/source/main/versions", encodedParent, encodedName), nil
 	case "INCL":
 		return fmt.Sprintf("/sap/bc/adt/programs/includes/%s/source/main/versions", encodedName), nil

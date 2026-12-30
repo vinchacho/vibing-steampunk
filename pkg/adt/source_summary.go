@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 )
@@ -140,7 +139,7 @@ func SourceReadURI(objectType, name string, opts *GetSourceOptions) string {
 	if opts == nil {
 		opts = &GetSourceOptions{}
 	}
-	n := url.PathEscape(strings.ToUpper(name))
+	n := EscapeObjectName(strings.ToUpper(name))
 	switch strings.ToUpper(objectType) {
 	case "PROG":
 		return "/sap/bc/adt/programs/programs/" + n + "/source/main"
@@ -155,7 +154,7 @@ func SourceReadURI(objectType, name string, opts *GetSourceOptions) string {
 		if opts.Parent == "" {
 			return ""
 		}
-		return "/sap/bc/adt/functions/groups/" + url.PathEscape(strings.ToUpper(opts.Parent)) + "/fmodules/" + n + "/source/main"
+		return "/sap/bc/adt/functions/groups/" + EscapeObjectName(strings.ToUpper(opts.Parent)) + "/fmodules/" + n + "/source/main"
 	case "INCL":
 		return "/sap/bc/adt/programs/includes/" + n + "/source/main"
 	case "DDLX":

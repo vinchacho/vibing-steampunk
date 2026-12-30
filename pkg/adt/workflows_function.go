@@ -300,6 +300,9 @@ func (c *Client) CreateFunctionModule(ctx context.Context, opts CreateFunctionMo
 	if opts.Name == "" {
 		return nil, fmt.Errorf("function module name is required")
 	}
+	if err := decodeNames(&opts.Name, &opts.Group, &opts.PackageName); err != nil {
+		return nil, fmt.Errorf("CreateFunctionModule: %w", err)
+	}
 
 	result := &CreateFunctionModuleResult{
 		ObjectURL: GetObjectURL(ObjectTypeFunctionMod, opts.Name, opts.Group),

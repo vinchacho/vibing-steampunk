@@ -2,7 +2,6 @@ package adt
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
 )
 
@@ -12,7 +11,7 @@ import (
 // All names are URL-encoded to support namespaced objects like /UI5/CL_REPOSITORY_LOAD.
 func GetObjectURL(objectType CreatableObjectType, name string, parentName string) string {
 	name = strings.ToUpper(name)
-	encodedName := url.PathEscape(name)
+	encodedName := EscapeObjectName(name)
 
 	switch objectType {
 	case ObjectTypeProgram:
@@ -27,27 +26,27 @@ func GetObjectURL(objectType CreatableObjectType, name string, parentName string
 		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s", encodedName)
 	case ObjectTypeFunctionMod:
 		parentName = strings.ToUpper(parentName)
-		encodedParent := url.PathEscape(parentName)
+		encodedParent := EscapeObjectName(parentName)
 		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s", encodedParent, encodedName)
 	case ObjectTypePackage:
 		return fmt.Sprintf("/sap/bc/adt/packages/%s", encodedName)
 	case ObjectTypeMessageClass:
-		return fmt.Sprintf("/sap/bc/adt/messageclass/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/messageclass/%s", EscapeObjectName(strings.ToLower(name)))
 	// RAP object types - use lowercase for CDS objects
 	case ObjectTypeDDLX:
-		return fmt.Sprintf("/sap/bc/adt/ddic/ddlx/sources/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/ddic/ddlx/sources/%s", EscapeObjectName(strings.ToLower(name)))
 	case ObjectTypeDDLS:
-		return fmt.Sprintf("/sap/bc/adt/ddic/ddl/sources/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/ddic/ddl/sources/%s", EscapeObjectName(strings.ToLower(name)))
 	case ObjectTypeBDEF:
-		return fmt.Sprintf("/sap/bc/adt/bo/behaviordefinitions/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/bo/behaviordefinitions/%s", EscapeObjectName(strings.ToLower(name)))
 	case ObjectTypeSRVD:
-		return fmt.Sprintf("/sap/bc/adt/ddic/srvd/sources/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/ddic/srvd/sources/%s", EscapeObjectName(strings.ToLower(name)))
 	case ObjectTypeTable:
 		// A DDIC table's source is its DDL, at the same shape as the CDS types
 		// above. Addressable all along; nothing asked for it.
-		return fmt.Sprintf("/sap/bc/adt/ddic/tables/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/ddic/tables/%s", EscapeObjectName(strings.ToLower(name)))
 	case ObjectTypeSRVB:
-		return fmt.Sprintf("/sap/bc/adt/businessservices/bindings/%s", url.PathEscape(strings.ToLower(name)))
+		return fmt.Sprintf("/sap/bc/adt/businessservices/bindings/%s", EscapeObjectName(strings.ToLower(name)))
 	default:
 		return ""
 	}

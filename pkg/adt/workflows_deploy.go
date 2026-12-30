@@ -690,6 +690,7 @@ func (c *Client) buildObjectURLWithParent(objType CreatableObjectType, name, par
 	// RAP sources keep the lowercase name GetObjectURL gives them, namespace
 	// or not; only the classic types are addressed in uppercase when the name
 	// carries a /NAMESPACE/.
+	name = unescapeObjectName(name)
 	rapName := url.PathEscape(strings.ToLower(name))
 	if strings.Contains(name, "/") {
 		name = strings.ToUpper(name)
@@ -716,7 +717,7 @@ func (c *Client) buildObjectURLWithParent(objType CreatableObjectType, name, par
 		} else {
 			parentName = strings.ToLower(parentName)
 		}
-		encodedParent := url.PathEscape(parentName)
+		encodedParent := EscapeObjectName(parentName)
 		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s", encodedParent, encodedName), nil
 	case ObjectTypeInclude:
 		return fmt.Sprintf("/sap/bc/adt/programs/includes/%s", encodedName), nil

@@ -27,7 +27,7 @@ func (c *Client) getProgram(ctx context.Context, programName string) (string, st
 	programName = strings.ToUpper(programName)
 
 	// Go directly to source/main endpoint (URL encode for namespaced objects)
-	sourcePath := fmt.Sprintf("/sap/bc/adt/programs/programs/%s/source/main", url.PathEscape(programName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/programs/programs/%s/source/main", EscapeObjectName(programName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 	})
@@ -45,7 +45,7 @@ func (c *Client) getProgram(ctx context.Context, programName string) (string, st
 		// same information arriving later and for free.
 		if isNotFound(err) {
 			if src, incErr := c.GetInclude(ctx, programName); incErr == nil {
-				return src, fmt.Sprintf("/sap/bc/adt/programs/includes/%s/source/main", url.PathEscape(programName)), nil
+				return src, fmt.Sprintf("/sap/bc/adt/programs/includes/%s/source/main", EscapeObjectName(programName)), nil
 			}
 		}
 		return "", "", fmt.Errorf("getting program source: %w", err)
@@ -92,7 +92,7 @@ func (c *Client) classMainSource(ctx context.Context, className, version string)
 	className = strings.ToUpper(className)
 
 	// Go directly to source/main endpoint (URL encode for namespaced objects)
-	sourcePath := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/source/main", url.PathEscape(className))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/source/main", EscapeObjectName(className))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 		Query:  versionQuery(version),
@@ -121,12 +121,10 @@ func (c *Client) GetClassMethods(ctx context.Context, className string) ([]Metho
 // classMethods reads the method line ranges, in the version named ("" = SAP's
 // choice, which for objectstructure is always the inactive version).
 func (c *Client) classMethods(ctx context.Context, className, version string) ([]MethodInfo, error) {
-	// The name may arrive already escaped from a URL; normalize to the raw
-	// name so it is escaped exactly once below.
-	className = strings.ToUpper(unescapeObjectName(className))
+	className = strings.ToUpper(className)
 
 	// Fetch objectstructure endpoint
-	path := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/objectstructure", url.PathEscape(className))
+	path := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/objectstructure", EscapeObjectName(className))
 	resp, err := c.transport.Request(ctx, path, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "application/vnd.sap.adt.objectstructure.v2+xml",
@@ -146,11 +144,9 @@ func (c *Client) classMethods(ctx context.Context, className, version string) ([
 
 // GetClassObjectStructure returns the full parsed class structure (methods, attributes, types, events).
 func (c *Client) GetClassObjectStructure(ctx context.Context, className string) (*ClassObjectStructure, error) {
-	// The name may arrive already escaped from a URL; normalize to the raw
-	// name so it is escaped exactly once below.
-	className = strings.ToUpper(unescapeObjectName(className))
+	className = strings.ToUpper(className)
 
-	path := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/objectstructure", url.PathEscape(className))
+	path := fmt.Sprintf("/sap/bc/adt/oo/classes/%s/objectstructure", EscapeObjectName(className))
 	resp, err := c.transport.Request(ctx, path, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "application/vnd.sap.adt.objectstructure.v2+xml",
@@ -232,7 +228,7 @@ func (c *Client) GetInterface(ctx context.Context, interfaceName string) (string
 	interfaceName = strings.ToUpper(interfaceName)
 
 	// Go directly to source/main endpoint (URL encode for namespaced objects)
-	sourcePath := fmt.Sprintf("/sap/bc/adt/oo/interfaces/%s/source/main", url.PathEscape(interfaceName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/oo/interfaces/%s/source/main", EscapeObjectName(interfaceName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 	})
@@ -251,7 +247,7 @@ func (c *Client) GetFunctionGroup(ctx context.Context, groupName string) (*Funct
 	groupName = strings.ToUpper(groupName)
 
 	// URL encode for namespaced objects
-	structPath := fmt.Sprintf("/sap/bc/adt/functions/groups/%s", url.PathEscape(groupName))
+	structPath := fmt.Sprintf("/sap/bc/adt/functions/groups/%s", EscapeObjectName(groupName))
 	// S/4HANA rejects application/xml here (406). Use ADT vendor content types; keep
 	// application/xml as a low-priority fallback for older systems.
 	resp, err := c.transport.Request(ctx, structPath, &RequestOptions{
@@ -301,7 +297,7 @@ func (c *Client) GetFunctionGroup(ctx context.Context, groupName string) (*Funct
 func (c *Client) GetFunctionGroupAllSources(ctx context.Context, groupName string) (string, []Unsearched, error) {
 	groupName = strings.ToLower(groupName)
 
-	structPath := fmt.Sprintf("/sap/bc/adt/functions/groups/%s/objectstructure", url.PathEscape(groupName))
+	structPath := fmt.Sprintf("/sap/bc/adt/functions/groups/%s/objectstructure", EscapeObjectName(groupName))
 	resp, err := c.transport.Request(ctx, structPath, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "application/vnd.sap.adt.objectstructure.v2+xml",
@@ -353,7 +349,7 @@ func (c *Client) GetFunctionGroupAllSources(ctx context.Context, groupName strin
 
 	if len(srcURIs) == 0 {
 		// Fallback: at least fetch the top-level source so we get something.
-		srcURIs = []string{fmt.Sprintf("/sap/bc/adt/functions/groups/%s/source/main", url.PathEscape(groupName))}
+		srcURIs = []string{fmt.Sprintf("/sap/bc/adt/functions/groups/%s/source/main", EscapeObjectName(groupName))}
 	}
 	sort.Strings(srcURIs)
 
@@ -466,7 +462,7 @@ func (c *Client) GetFunction(ctx context.Context, functionName, groupName string
 
 	// URL encode for namespaced objects
 	sourcePath := fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s/source/main",
-		url.PathEscape(groupName), url.PathEscape(functionName))
+		EscapeObjectName(groupName), EscapeObjectName(functionName))
 
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
@@ -487,7 +483,7 @@ func (c *Client) GetInclude(ctx context.Context, includeName string) (string, er
 	includeName = strings.ToUpper(includeName)
 
 	// URL encode for namespaced objects
-	sourcePath := fmt.Sprintf("/sap/bc/adt/programs/includes/%s/source/main", url.PathEscape(includeName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/programs/includes/%s/source/main", EscapeObjectName(includeName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "text/plain",
@@ -506,7 +502,7 @@ func (c *Client) GetDDLS(ctx context.Context, ddlsName string) (string, error) {
 	ddlsName = strings.ToUpper(ddlsName)
 
 	// URL encode the name to handle namespaced objects like /DMO/...
-	sourcePath := fmt.Sprintf("/sap/bc/adt/ddic/ddl/sources/%s/source/main", url.PathEscape(ddlsName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/ddic/ddl/sources/%s/source/main", EscapeObjectName(ddlsName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "text/plain",
@@ -538,7 +534,7 @@ func (c *Client) GetBDEF(ctx context.Context, bdefName string) (string, error) {
 
 	// URL encode the name to handle namespaced objects like /DMO/...
 	// BDEF endpoint is /sap/bc/adt/bo/behaviordefinitions/{name}/source/main
-	sourcePath := fmt.Sprintf("/sap/bc/adt/bo/behaviordefinitions/%s/source/main", url.PathEscape(bdefName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/bo/behaviordefinitions/%s/source/main", EscapeObjectName(bdefName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "text/plain",
@@ -556,7 +552,7 @@ func (c *Client) GetSRVD(ctx context.Context, srvdName string) (string, error) {
 	srvdName = strings.ToUpper(srvdName)
 
 	// URL encode the name to handle namespaced objects like /DMO/...
-	sourcePath := fmt.Sprintf("/sap/bc/adt/ddic/srvd/sources/%s/source/main", url.PathEscape(srvdName))
+	sourcePath := fmt.Sprintf("/sap/bc/adt/ddic/srvd/sources/%s/source/main", EscapeObjectName(srvdName))
 	resp, err := c.transport.Request(ctx, sourcePath, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "text/plain",
@@ -586,7 +582,7 @@ func (c *Client) GetSRVB(ctx context.Context, srvbName string) (*ServiceBinding,
 	srvbName = strings.ToUpper(srvbName)
 
 	// URL encode the name to handle namespaced objects like /DMO/...
-	path := fmt.Sprintf("/sap/bc/adt/businessservices/bindings/%s", url.PathEscape(srvbName))
+	path := fmt.Sprintf("/sap/bc/adt/businessservices/bindings/%s", EscapeObjectName(srvbName))
 	resp, err := c.transport.Request(ctx, path, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "*/*", // Service bindings may require accepting any format
@@ -674,7 +670,7 @@ func (c *Client) GetMessageClass(ctx context.Context, msgClassName string) (*Mes
 	msgClassName = strings.ToUpper(msgClassName)
 
 	// URL encode for namespaced objects
-	path := fmt.Sprintf("/sap/bc/adt/messageclass/%s", url.PathEscape(strings.ToLower(msgClassName)))
+	path := fmt.Sprintf("/sap/bc/adt/messageclass/%s", EscapeObjectName(strings.ToLower(msgClassName)))
 	resp, err := c.transport.Request(ctx, path, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "application/vnd.sap.adt.mc.messageclass+xml",

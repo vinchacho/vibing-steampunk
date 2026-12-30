@@ -146,7 +146,7 @@ func (c *Client) getEnhancementByRef(ctx context.Context, ref *EnhancementRef) (
 	// 2) Newer plural form some NetWeaver releases use.
 	if plural, ok := enhoSubtypePath[ref.Kind]; ok {
 		alt := fmt.Sprintf("/sap/bc/adt/enhancements/%s/%s/source/main",
-			plural, strings.ToLower(ref.Name))
+			plural, EscapeObjectName(strings.ToLower(ref.Name)))
 		if src, ok := c.tryFetchEnhancementSource(ctx, alt); ok {
 			return src, alt, nil
 		}

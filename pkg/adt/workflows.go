@@ -346,8 +346,9 @@ type CreateProgramResult struct {
 // CreateAndActivateProgram creates a new program with source code and activates it.
 // Workflow: CreateObject -> Lock -> UpdateSource -> Unlock -> Activate
 func (c *Client) CreateAndActivateProgram(ctx context.Context, programName string, description string, packageName string, source string, transport string) (*CreateProgramResult, error) {
-	programName = strings.ToUpper(programName)
-	packageName = strings.ToUpper(packageName)
+	if err := decodeNames(&programName, &packageName); err != nil {
+		return nil, fmt.Errorf("CreateAndActivateProgram: %w", err)
+	}
 
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{
@@ -457,8 +458,9 @@ type CreateClassWithTestsResult struct {
 // CreateClassWithTests creates a new class with unit tests and runs them.
 // Workflow: CreateObject -> Lock -> UpdateSource -> CreateTestInclude -> UpdateClassInclude -> Unlock -> Activate -> RunUnitTests
 func (c *Client) CreateClassWithTests(ctx context.Context, className string, description string, packageName string, classSource string, testSource string, transport string) (*CreateClassWithTestsResult, error) {
-	className = strings.ToUpper(className)
-	packageName = strings.ToUpper(packageName)
+	if err := decodeNames(&className, &packageName); err != nil {
+		return nil, fmt.Errorf("CreateClassWithTests: %w", err)
+	}
 
 	// Unified mutation policy gate (op type + package + transport)
 	if err := c.checkMutation(ctx, MutationContext{

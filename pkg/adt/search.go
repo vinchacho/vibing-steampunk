@@ -194,7 +194,7 @@ func (c *Client) ResolveObjectRef(typeAndName string) (objectURL, objectName str
 		return "", "", fmt.Errorf("expected \"TYPE NAME\", got %q", typeAndName)
 	}
 	objType, name := parts[0], parts[1]
-	encoded := url.PathEscape(strings.ToLower(name))
+	encoded := EscapeObjectName(strings.ToLower(name))
 	switch objType {
 	case "PROG":
 		return "/sap/bc/adt/programs/programs/" + encoded, name, nil
@@ -205,7 +205,7 @@ func (c *Client) ResolveObjectRef(typeAndName string) (objectURL, objectName str
 	case "INTF":
 		return "/sap/bc/adt/oo/interfaces/" + encoded, name, nil
 	case "FUGR":
-		return "/sap/bc/adt/function/groups/" + encoded, name, nil
+		return "/sap/bc/adt/functions/groups/" + encoded, name, nil
 	case "DDLS":
 		return "/sap/bc/adt/ddic/ddl/sources/" + encoded, name, nil
 	default:

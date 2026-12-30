@@ -184,8 +184,9 @@ func (c *Client) CreateObject(ctx context.Context, opts CreateObjectOptions) err
 		return fmt.Errorf("unsupported object type: %s", opts.ObjectType)
 	}
 
-	opts.Name = strings.ToUpper(opts.Name)
-	opts.PackageName = strings.ToUpper(opts.PackageName)
+	if err := decodeNames(&opts.Name, &opts.PackageName, &opts.ParentName); err != nil {
+		return fmt.Errorf("CreateObject: %w", err)
+	}
 
 	// For package creation, check the package being created (opts.Name), not the parent (opts.PackageName)
 	packageToCheck := opts.PackageName
