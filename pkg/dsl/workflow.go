@@ -544,9 +544,9 @@ func handleFailIf(ctx *ExecutionContext, params map[string]interface{}) (interfa
 		val, exists := ctx.Get(varName)
 		if exists {
 			if summary, ok := val.(*TestSummary); ok {
-				if summary.FailedTests > 0 {
+				if failure := summary.Failure(); failure != "" {
 					if message == "" {
-						message = fmt.Sprintf("%d tests failed", summary.FailedTests)
+						message = failure
 					}
 					return nil, fmt.Errorf("%s", message)
 				}

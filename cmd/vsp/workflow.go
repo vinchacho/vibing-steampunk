@@ -232,8 +232,8 @@ func runTestWorkflow(cmd *cobra.Command, args []string) error {
 		printTestSummary(summary)
 	}
 
-	if summary.FailedTests > 0 {
-		return fmt.Errorf("%d tests failed", summary.FailedTests)
+	if failure := summary.Failure(); failure != "" {
+		return fmt.Errorf("%s", failure)
 	}
 
 	return nil
@@ -338,7 +338,7 @@ func printTestSummary(summary *dsl.TestSummary) {
 		summary.TotalTests, summary.PassedTests, summary.FailedTests)
 	fmt.Printf("Time:    %v\n", summary.TotalTime.Round(time.Millisecond))
 
-	if summary.FailedTests > 0 {
+	if summary.Failure() != "" {
 		fmt.Println("\nFailed tests:")
 		for _, result := range summary.Results {
 			if !result.Success {

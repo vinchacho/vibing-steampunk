@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"sort"
 	"strings"
 
@@ -261,6 +262,7 @@ func printCLIHealthMD(result *cliHealthResult) {
 }
 
 func printCLIHealthHTML(result *cliHealthResult, details bool) {
+	esc := html.EscapeString
 	scope := result.Scope.Package
 	if scope == "" {
 		scope = result.Scope.ObjectType + " " + result.Scope.ObjectName
@@ -293,8 +295,8 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 </style>
 </head><body>`)
 
-	fmt.Printf("<h1>Health Report: %s</h1>\n", scope)
-	fmt.Printf("<p><strong class=%q>%s</strong> — %s</p>\n", result.Summary.Status, result.Summary.Status, result.Summary.Headline)
+	fmt.Printf("<h1>Health Report: %s</h1>\n", esc(scope))
+	fmt.Printf("<p><strong class=%q>%s</strong> — %s</p>\n", result.Summary.Status, result.Summary.Status, esc(result.Summary.Headline))
 
 	// Table of contents
 	fmt.Println(`<nav class="toc"><details open><summary>Contents</summary><ul>`)
@@ -326,7 +328,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 			sort.Strings(parts)
 			detailStr = strings.Join(parts, ", ")
 		}
-		fmt.Printf("<tr><td>%s</td><td class=%q>%s</td><td>%s</td></tr>\n", key, sig.Status, sig.Status, detailStr)
+		fmt.Printf("<tr><td>%s</td><td class=%q>%s</td><td>%s</td></tr>\n", key, sig.Status, sig.Status, esc(detailStr))
 	}
 	fmt.Println("</table>")
 
@@ -356,7 +358,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 					continue
 				}
 			}
-			fmt.Printf("<h3>%s</h3>\n", g.label)
+			fmt.Printf("<h3>%s</h3>\n", esc(g.label))
 			for _, class := range g.classes {
 				// Without --details, skip classes with no failures
 				if !details {
@@ -375,7 +377,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 				if className == "" {
 					className = "(anonymous)"
 				}
-				fmt.Printf("<h4>%s</h4>\n", className)
+				fmt.Printf("<h4>%s</h4>\n", esc(className))
 				fmt.Println("<table><tr><th>Method</th><th>Status</th><th>Time</th><th>Details</th></tr>")
 				for _, method := range class.TestMethods {
 					status := "PASS"
@@ -384,9 +386,9 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 						status = "FAIL"
 						parts := make([]string, 0)
 						for _, a := range method.Alerts {
-							parts = append(parts, fmt.Sprintf("<strong>%s:</strong> %s", a.Kind, a.Title))
+							parts = append(parts, fmt.Sprintf("<strong>%s:</strong> %s", esc(a.Kind), esc(a.Title)))
 							for _, d := range a.Details {
-								parts = append(parts, d)
+								parts = append(parts, esc(d))
 							}
 						}
 						detail = strings.Join(parts, "<br>")
@@ -395,7 +397,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 					if !details && status == "PASS" {
 						continue
 					}
-					fmt.Printf("<tr><td>%s</td><td class=%q>%s</td><td>%.3fs</td><td>%s</td></tr>\n", method.Name, status, status, method.ExecutionTime, detail)
+					fmt.Printf("<tr><td>%s</td><td class=%q>%s</td><td>%.3fs</td><td>%s</td></tr>\n", esc(method.Name), status, status, method.ExecutionTime, detail)
 				}
 				fmt.Println("</table>")
 			}
@@ -408,7 +410,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 			if len(obj.Findings) == 0 {
 				continue
 			}
-			fmt.Printf("<h3>%s %s (%d findings)</h3>\n", obj.Type, obj.Name, len(obj.Findings))
+			fmt.Printf("<h3>%s %s (%d findings)</h3>\n", esc(obj.Type), esc(obj.Name), len(obj.Findings))
 			fmt.Println("<table><tr><th>Priority</th><th>Check</th><th>Message</th><th>Location</th></tr>")
 			for _, f := range obj.Findings {
 				prio := "Info"
@@ -421,7 +423,7 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 					prio = "Warning"
 					prioClass = "prio-warn"
 				}
-				fmt.Printf("<tr><td class=%q>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n", prioClass, prio, f.CheckTitle, f.MessageTitle, f.Location)
+				fmt.Printf("<tr><td class=%q>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n", prioClass, prio, esc(f.CheckTitle), esc(f.MessageTitle), esc(f.Location))
 			}
 			fmt.Println("</table>")
 		}
@@ -451,16 +453,16 @@ func printCLIHealthHTML(result *cliHealthResult, details bool) {
 			fmt.Println("<table><tr><th>From Pkg</th><th>Source</th><th>To Pkg</th><th>Target</th><th>Edge</th><th>Detail</th></tr>")
 			for _, e := range entries {
 				fmt.Printf("<tr><td>%s</td><td>%s %s</td><td>%s</td><td>%s %s</td><td>%s</td><td>%s</td></tr>\n",
-					e.SourcePackage, e.SourceType, e.SourceObject,
-					e.TargetPackage, e.TargetType, e.TargetObject,
-					e.EdgeKind, e.RefDetail)
+					esc(e.SourcePackage), esc(e.SourceType), esc(e.SourceObject),
+					esc(e.TargetPackage), esc(e.TargetType), esc(e.TargetObject),
+					esc(string(e.EdgeKind)), esc(e.RefDetail))
 			}
 			fmt.Println("</table>")
 		}
 		if len(result.CrossingDetails.Circular) > 0 {
 			fmt.Println("<h3 class=\"FAIL\">Circular Dependencies</h3><ul>")
 			for _, c := range result.CrossingDetails.Circular {
-				fmt.Printf("<li>%s</li>\n", c)
+				fmt.Printf("<li>%s</li>\n", esc(fmt.Sprint(c)))
 			}
 			fmt.Println("</ul>")
 		}
