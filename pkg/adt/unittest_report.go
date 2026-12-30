@@ -2,6 +2,7 @@ package adt
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,9 @@ type UnitTestCounts struct {
 	// itself rather than on a method: CLASS_SETUP, CLASS_TEARDOWN or the class
 	// constructor raised, and the methods may never have run.
 	ClassFailures int `json:"classFailures"`
+	// ProgramFailures counts programs with a failure filed on the program
+	// itself rather than on a test class.
+	ProgramFailures int `json:"programFailures,omitempty"`
 	// Warnings counts alerts that are not failures, on classes and methods.
 	// The most common one is a class ABAP Unit refused to run because its risk
 	// level or duration is above what the run allowed.
@@ -49,6 +53,9 @@ type UnitTestReport struct {
 	Note string `json:"note,omitempty"`
 	// NotRunClasses names the test classes counted in Counts.NotRun.
 	NotRunClasses []string `json:"notRunClasses,omitempty"`
+	// ProgramAlerts are the alerts filed on a whole program rather than on a
+	// test class, warnings included, in both forms.
+	ProgramAlerts []UnitTestProgramAlertsBrief `json:"programAlerts,omitempty"`
 	// OnlyFailures marks the failures-only form.
 	OnlyFailures bool `json:"onlyFailures,omitempty"`
 	// Classes is []UnitTestClass in the full form and []UnitTestFailureClass
@@ -66,6 +73,13 @@ type UnitTestFailureClass struct {
 	// class that was not run), warnings included.
 	Alerts      []UnitTestAlertBrief    `json:"alerts,omitempty"`
 	TestMethods []UnitTestFailureMethod `json:"testMethods"`
+}
+
+// UnitTestProgramAlertsBrief is UnitTestProgramAlerts in the lean shape.
+type UnitTestProgramAlertsBrief struct {
+	Name   string               `json:"name,omitempty"`
+	Type   string               `json:"type,omitempty"`
+	Alerts []UnitTestAlertBrief `json:"alerts"`
 }
 
 // UnitTestFailureMethod is a failed test method in the failures-only form.
@@ -103,12 +117,7 @@ func UnitTestAlertFails(a UnitTestAlert) bool {
 
 // UnitTestMethodFailed reports whether any of a method's alerts is a failure.
 func UnitTestMethodFailed(m UnitTestMethod) bool {
-	for _, a := range m.Alerts {
-		if UnitTestAlertFails(a) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(m.Alerts, UnitTestAlertFails)
 }
 
 // CountUnitTests sums up a run.
@@ -116,6 +125,16 @@ func CountUnitTests(result *UnitTestResult) UnitTestCounts {
 	var c UnitTestCounts
 	if result == nil {
 		return c
+	}
+	for _, p := range result.ProgramAlerts {
+		if slices.ContainsFunc(p.Alerts, UnitTestAlertFails) {
+			c.ProgramFailures++
+		}
+		for _, a := range p.Alerts {
+			if !UnitTestAlertFails(a) {
+				c.Warnings++
+			}
+		}
 	}
 	for _, class := range result.Classes {
 		c.Classes++
@@ -190,12 +209,22 @@ func NewUnitTestReport(result *UnitTestResult, onlyFailures bool) UnitTestReport
 		OnlyFailures: onlyFailures,
 	}
 	report.NotRunClasses = UnitTestNotRunClasses(result)
-	failed := counts.Failed > 0 || counts.ClassFailures > 0
+	var programTitles []string
+	for _, p := range result.ProgramAlerts {
+		report.ProgramAlerts = append(report.ProgramAlerts, UnitTestProgramAlertsBrief{Name: p.Name, Type: p.Type, Alerts: briefAlerts(p.Alerts)})
+		for _, a := range p.Alerts {
+			programTitles = append(programTitles, a.Title)
+		}
+	}
+	failed := counts.Failed > 0 || counts.ClassFailures > 0 || counts.ProgramFailures > 0
 	report.OK = !failed && counts.Methods > 0 && counts.NotRun == 0
 	if !failed {
 		switch {
 		case counts.Classes == 0:
 			report.Note = "ABAP Unit reported no test class for this object, so nothing ran"
+			if len(programTitles) > 0 {
+				report.Note += ": " + strings.Join(programTitles, "; ")
+			}
 		case counts.Methods == 0:
 			report.Note = "ABAP Unit listed test classes but ran no test method; see the class alerts"
 		case counts.NotRun > 0:

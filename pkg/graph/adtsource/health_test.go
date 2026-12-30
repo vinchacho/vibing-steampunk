@@ -118,3 +118,12 @@ func TestD010INCRows(t *testing.T) {
 		t.Errorf("D010INCRows(nil) = %#v, want empty and non-nil", got)
 	}
 }
+
+// A program that failed before its tests could run is not "no tests".
+func TestUnitTestVerdictCountsProgramAlerts(t *testing.T) {
+	status, details := UnitTestVerdict(&adt.UnitTestResult{ProgramAlerts: []adt.UnitTestProgramAlerts{
+		{Name: "ZCL_DEMO", Alerts: []adt.UnitTestAlert{{Kind: "exception", Severity: "critical", Title: "Demo"}}}}})
+	if status != "FAIL" || details["alerts"] != 1 {
+		t.Fatalf("status=%s details=%v", status, details)
+	}
+}

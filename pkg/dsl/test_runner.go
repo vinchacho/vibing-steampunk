@@ -256,6 +256,14 @@ func (t *TestRunner) runSingleTest(ctx context.Context, obj ObjectRef) TestResul
 
 	// Parse results
 	result.Success = true
+	for _, program := range testResult.ProgramAlerts {
+		for _, alert := range program.Alerts {
+			if adt.UnitTestAlertFails(alert) {
+				result.Success = false
+				result.Error = alert.Title
+			}
+		}
+	}
 	for _, class := range testResult.Classes {
 		classResult := TestClassResult{
 			Name:    class.Name,
@@ -302,7 +310,7 @@ func (t *TestRunner) resolveObjects(ctx context.Context) ([]ObjectRef, error) {
 		if obj.Type == TypePackage {
 			// Search for testable objects in package
 			search := Search(t.client).
-				Query(obj.Name + "/*").
+				Query(obj.Name+"/*").
 				Types(TypeClass, TypeProgram).
 				MaxResults(500)
 

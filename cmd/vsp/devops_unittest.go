@@ -100,6 +100,19 @@ func printUnitTestReport(w io.Writer, result *adt.UnitTestResult, onlyFailures, 
 		if counts.Classes == 0 {
 			fmt.Fprintln(w, "No test classes found.")
 		}
+		for _, program := range report.ProgramAlerts {
+			header := "Test run"
+			if program.Name != "" {
+				header = "Program: " + program.Name
+			}
+			fmt.Fprintln(w, header)
+			for _, alert := range program.Alerts {
+				fmt.Fprintf(w, "  %s (%s): %s\n", alert.Kind, alert.Severity, alert.Title)
+				for _, detail := range alert.Details {
+					fmt.Fprintln(w, "           "+detail)
+				}
+			}
+		}
 		for _, class := range result.Classes {
 			var lines []string
 			for _, alert := range class.Alerts {
@@ -142,6 +155,9 @@ func printUnitTestReport(w io.Writer, result *adt.UnitTestResult, onlyFailures, 
 			if counts.ClassFailures > 0 {
 				summary += fmt.Sprintf(", %d class-level failure(s)", counts.ClassFailures)
 			}
+			if counts.ProgramFailures > 0 {
+				summary += fmt.Sprintf(", %d program-level failure(s)", counts.ProgramFailures)
+			}
 			if counts.Warnings > 0 {
 				summary += fmt.Sprintf(", %d warning(s)", counts.Warnings)
 			}
@@ -163,6 +179,8 @@ func printUnitTestReport(w io.Writer, result *adt.UnitTestResult, onlyFailures, 
 		return nil
 	case counts.Failed > 0 || counts.ClassFailures > 0:
 		return fmt.Errorf("%d test(s) failed", counts.Failed+counts.ClassFailures)
+	case counts.ProgramFailures > 0:
+		return fmt.Errorf("%d program(s) failed before their tests could run", counts.ProgramFailures)
 	case counts.Classes == 0:
 		return fmt.Errorf("no test class found, nothing ran")
 	case counts.Methods == 0:
