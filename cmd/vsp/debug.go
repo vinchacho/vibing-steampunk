@@ -745,17 +745,18 @@ func (s *debugSession) callRFC(args []string) error {
 
 	// Parse param=value pairs
 	for _, arg := range args[1:] {
-		parts := strings.SplitN(arg, "=", 2)
-		if len(parts) == 2 {
-			// {…} or […] is a structure or a table, passed as JSON.
-			if v := strings.TrimSpace(parts[1]); strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
-				var obj any
-				if err := json.Unmarshal([]byte(v), &obj); err == nil {
-					params[strings.ToUpper(parts[0])] = obj
-					continue
-				}
+		name, value, ok := strings.Cut(arg, "=")
+		if !ok {
+			return fmt.Errorf("%q is not an argument; write PARAM=value, without blanks", arg)
+		}
+		// {…} or […] is a structure or a table, passed as JSON. A text that
+		// only starts like one goes out as text.
+		params[strings.ToUpper(name)] = value
+		if v := strings.TrimSpace(value); strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
+			var obj any
+			if err := json.Unmarshal([]byte(v), &obj); err == nil {
+				params[strings.ToUpper(name)] = obj
 			}
-			params[strings.ToUpper(parts[0])] = parts[1]
 		}
 	}
 

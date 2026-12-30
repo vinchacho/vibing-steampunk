@@ -56,7 +56,7 @@ func (s *Server) registerDebuggerTools(shouldRegister func(string) bool) {
 				mcp.Description("Function module name (e.g., 'RFC_PING', 'BAPI_USER_GET_DETAIL')"),
 			),
 			mcp.WithString("params",
-				mcp.Description("JSON object with function parameters (e.g., '{\"IV_PARAM\":\"value\"}')"),
+				mcp.Description("JSON object with function parameters (e.g., '{\"IV_PARAM\":\"value\",\"IS_STRUC\":{\"FIELD\":1}}'). Leave a parameter out to keep the function's default; an unknown name or a value that does not fit is refused before the call"),
 			),
 		), s.handleCallRFC)
 	}
