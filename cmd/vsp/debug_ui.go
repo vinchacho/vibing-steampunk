@@ -45,14 +45,17 @@ var debugUICmd = &cobra.Command{
 Name an object and the page opens ready to debug it — a report, or a function
 module, which is resolved to its function group's include for you.
 
-  vsp -s a4h debug ui                     # http://127.0.0.1:7799
+  vsp -s a4h debug ui                     # prints the link to open
   vsp -s a4h debug ui RFC_SYSTEM_INFO     # opens on that function module
   vsp -s a4h debug ui ZVSP_DEBUG_PLAY --http-port 8080
 
 Set the line, press Set breakpoint, then Run — for a function module the page
 calls it over a second RFC connection, so the breakpoint fires in a session it
 started itself. Standard SAP code needs "system code" switched on; SAP accepts
-a breakpoint there and silently never stops without it.`,
+a breakpoint there and silently never stops without it.
+
+The page acts on SAP as you, so it only works through the link vsp prints. The
+link holds a secret made for this run; after a restart, use the new one.`,
 	RunE: runDebugUI,
 }
 
@@ -128,29 +131,36 @@ func runDebugUI(cmd *cobra.Command, args []string) error {
 
 		srv := &debugUIServer{dbg: dbg, dest: dest, user: user, target: target, line: 1, safety: safety}
 
-		mux := http.NewServeMux()
-		mux.HandleFunc("/", srv.handleIndex)
-		mux.HandleFunc("/api/state", srv.handleState)
-		mux.HandleFunc("/api/bp", srv.handleBreakpoint)
-		mux.HandleFunc("/api/sys", srv.handleSystemDebugging)
-		mux.HandleFunc("/api/listen", srv.handleListen)
-		mux.HandleFunc("/api/run", srv.handleRun)
-		mux.HandleFunc("/api/step", srv.handleStep)
-		mux.HandleFunc("/api/source", srv.handleSource)
-		mux.HandleFunc("/api/detach", srv.handleDetach)
-
 		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(debugUIPort))
 		lc := &net.ListenConfig{}
 		ln, err := lc.Listen(ctx, "tcp", addr)
 		if err != nil {
 			return fmt.Errorf("binding %s: %w", addr, err)
 		}
-		fmt.Fprintf(os.Stderr, "debugger UI on http://%s (user %s)\n", addr, user)
+		// The token goes in the fragment: a browser never sends that part, so it
+		// reaches no log and no Referer header.
+		token := newDebugUIToken()
+		fmt.Fprintf(os.Stderr, "debugger UI for user %s, open this link (it is valid until vsp stops; don't share it):\n  http://%s/#%s\n", user, ln.Addr(), token)
 		if target != "" {
 			fmt.Fprintf(os.Stderr, "target: %s\n", target)
 		}
-		return (&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+		return (&http.Server{Handler: srv.handler(token), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 	})
+}
+
+// handler routes the page and its API, behind guardDebugUI.
+func (s *debugUIServer) handler(token string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/state", s.handleState)
+	mux.HandleFunc("/api/bp", s.handleBreakpoint)
+	mux.HandleFunc("/api/sys", s.handleSystemDebugging)
+	mux.HandleFunc("/api/listen", s.handleListen)
+	mux.HandleFunc("/api/run", s.handleRun)
+	mux.HandleFunc("/api/step", s.handleStep)
+	mux.HandleFunc("/api/source", s.handleSource)
+	mux.HandleFunc("/api/detach", s.handleDetach)
+	return guardDebugUI(token, mux)
 }
 
 func (s *debugUIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +174,7 @@ func (s *debugUIServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", debugUIPolicy(page))
 	_, _ = w.Write(page)
 }
 
