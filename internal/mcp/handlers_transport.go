@@ -431,12 +431,13 @@ func (s *Server) handleMergeTransports(ctx context.Context, request mcp.CallTool
 	if err := s.checkTransportWrite("MergeTransports", append(sources, target)...); err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("merging requests needs ZADT_VSP's function bridge: %v", err)), nil
 	}
 	var results []*adt.TransportMergeResult
 	for _, src := range sources {
-		res, err := s.adtClient.MergeTransports(ctx, s.debugWSClient, src, target)
+		res, err := s.adtClient.MergeTransports(ctx, ws, src, target)
 		if res != nil {
 			results = append(results, res)
 		}
@@ -469,10 +470,11 @@ func (s *Server) handleCopyToTransportOfCopies(ctx context.Context, request mcp.
 	if err := s.adtClient.CheckTransportOfCopies(source); err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("copying a request's objects needs ZADT_VSP's function bridge: %v", err)), nil
 	}
-	return transportOfCopiesResult(s.adtClient.CopyToTransportOfCopies(ctx, s.debugWSClient, source, opts)), nil
+	return transportOfCopiesResult(s.adtClient.CopyToTransportOfCopies(ctx, ws, source, opts)), nil
 }
 
 // transportOfCopiesResult is the tool result for a copy. A transport of
@@ -510,10 +512,11 @@ func (s *Server) handleMoveTransportObject(ctx context.Context, request mcp.Call
 	if err = s.checkTransportWrite("MoveTransportObject", from, to); err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("moving an object between requests needs ZADT_VSP's function bridge: %v", err)), nil
 	}
-	res, err := s.adtClient.MoveTransportObject(ctx, s.debugWSClient, key, from, to)
+	res, err := s.adtClient.MoveTransportObject(ctx, ws, key, from, to)
 	if err != nil {
 		if res != nil {
 			return newToolResultJSON(map[string]any{"error": err.Error(), "result": res}), nil
@@ -545,10 +548,11 @@ func (s *Server) handleAddTransportObjects(ctx context.Context, request mcp.Call
 	if err = s.checkTransportWrite("AddTransportObjects", transport); err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	if err = s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("adding entries to a request needs ZADT_VSP's function bridge: %v", err)), nil
 	}
-	res, err := s.adtClient.AddTransportObjects(ctx, s.debugWSClient, transport, entries)
+	res, err := s.adtClient.AddTransportObjects(ctx, ws, transport, entries)
 	if err != nil {
 		if res != nil {
 			return newToolResultJSON(map[string]any{"error": err.Error(), "result": res}), nil
@@ -577,10 +581,11 @@ func (s *Server) handleRemoveTransportObject(ctx context.Context, request mcp.Ca
 	if err = s.checkTransportWrite("RemoveTransportObject", transport); err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	if err = s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("removing an entry from a request needs ZADT_VSP's function bridge: %v", err)), nil
 	}
-	res, err := s.adtClient.RemoveTransportObject(ctx, s.debugWSClient, transport, key)
+	res, err := s.adtClient.RemoveTransportObject(ctx, ws, transport, key)
 	if err != nil {
 		if res != nil {
 			return newToolResultJSON(map[string]any{"error": err.Error(), "result": res}), nil

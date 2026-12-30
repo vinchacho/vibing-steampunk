@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/vinchacho/vibing-steampunk/pkg/adt"
 )
 
 // routeAMDPAction routes "debug" AMDP sub-actions.
@@ -37,17 +39,31 @@ func (s *Server) routeAMDPAction(ctx context.Context, action, objectType, object
 // --- AMDP (HANA) Debugger Handlers ---
 
 func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	// Check if session already active
-	if s.amdpWSClient != nil && s.amdpWSClient.IsActive() {
+	// Reserve the session first: a second start meanwhile is refused instead
+	// of leaving one of the two connections open and forgotten.
+	s.amdpMu.Lock()
+	if s.amdpStarting || (s.amdpSess != nil && s.amdpSess.IsActive()) {
+		s.amdpMu.Unlock()
 		return newToolResultError("AMDP session already active. Use AMDPDebuggerStop first."), nil
 	}
+	s.amdpStarting = true
+	stale := s.amdpSess
+	s.amdpSess = nil
+	s.amdpMu.Unlock()
 
-	// Create WebSocket-based AMDP client (connects to ZADT_VSP)
-	s.amdpWSClient = s.adtClient.NewAMDPWebSocketClient()
+	var started *adt.AMDPWebSocketClient
+	defer func() {
+		s.amdpMu.Lock()
+		s.amdpSess, s.amdpStarting = started, false
+		s.amdpMu.Unlock()
+	}()
+	if stale != nil {
+		_ = stale.Close()
+	}
 
 	// Connect to ZADT_VSP WebSocket
-	if err := s.amdpWSClient.Connect(ctx); err != nil {
-		s.amdpWSClient = nil
+	ws := s.adtClient.NewAMDPWebSocketClient()
+	if err := ws.Connect(ctx); err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart: WebSocket connect failed: %v", err)), nil
 	}
 
@@ -57,11 +73,11 @@ func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallTo
 		cascadeMode = cm
 	}
 
-	if err := s.amdpWSClient.Start(ctx, cascadeMode); err != nil {
-		s.amdpWSClient.Close()
-		s.amdpWSClient = nil
+	if err := ws.Start(ctx, cascadeMode); err != nil {
+		_ = ws.Close()
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart failed: %v", err)), nil
 	}
+	started = ws
 
 	var sb strings.Builder
 	sb.WriteString("AMDP Debug Session Started (WebSocket via ZADT_VSP)\n\n")
@@ -74,11 +90,12 @@ func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallTo
 }
 
 func (s *Server) handleAMDPDebuggerResume(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.requireActiveAMDPSession(); errResult != nil {
+	ws, errResult := s.requireActiveAMDPSession()
+	if errResult != nil {
 		return errResult, nil
 	}
 
-	result, err := s.amdpWSClient.Resume(ctx)
+	result, err := ws.Resume(ctx)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerResume failed: %v", err)), nil
 	}
@@ -122,28 +139,31 @@ func (s *Server) handleAMDPDebuggerResume(ctx context.Context, request mcp.CallT
 }
 
 func (s *Server) handleAMDPDebuggerStop(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	// WebSocket-based Stop via ZADT_VSP
-	if s.amdpWSClient == nil {
+	// Taken out first, so that a second stop does not close it again.
+	s.amdpMu.Lock()
+	ws, starting := s.amdpSess, s.amdpStarting
+	s.amdpSess = nil
+	s.amdpMu.Unlock()
+	if starting {
+		return newToolResultError("The AMDP session is still starting. Stop it once AMDPDebuggerStart has answered."), nil
+	}
+	if ws == nil {
 		return mcp.NewToolResultText("No AMDP session active."), nil
 	}
 
-	// Stop AMDP debug session
-	if err := s.amdpWSClient.Stop(ctx); err != nil {
-		// Close connection anyway
-		s.amdpWSClient.Close()
-		s.amdpWSClient = nil
+	// Stop AMDP debug session, and close the connection either way
+	err := ws.Stop(ctx)
+	_ = ws.Close()
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStop failed: %v", err)), nil
 	}
-
-	// Close WebSocket connection
-	s.amdpWSClient.Close()
-	s.amdpWSClient = nil
 
 	return mcp.NewToolResultText("AMDP debug session stopped. WebSocket connection closed."), nil
 }
 
 func (s *Server) handleAMDPDebuggerStep(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.requireActiveAMDPSession(); errResult != nil {
+	ws, errResult := s.requireActiveAMDPSession()
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -153,7 +173,7 @@ func (s *Server) handleAMDPDebuggerStep(ctx context.Context, request mcp.CallToo
 	}
 
 	// Execute step via WebSocket
-	if err := s.amdpWSClient.Step(ctx, stepType); err != nil {
+	if err := ws.Step(ctx, stepType); err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStep failed: %v", err)), nil
 	}
 
@@ -165,11 +185,12 @@ func (s *Server) handleAMDPDebuggerStep(ctx context.Context, request mcp.CallToo
 }
 
 func (s *Server) handleAMDPGetVariables(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.requireActiveAMDPSession(); errResult != nil {
+	ws, errResult := s.requireActiveAMDPSession()
+	if errResult != nil {
 		return errResult, nil
 	}
 
-	result, err := s.amdpWSClient.GetVariables(ctx)
+	result, err := ws.GetVariables(ctx)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPGetVariables failed: %v", err)), nil
 	}
@@ -193,7 +214,8 @@ func (s *Server) handleAMDPGetVariables(ctx context.Context, request mcp.CallToo
 }
 
 func (s *Server) handleAMDPSetBreakpoint(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.requireActiveAMDPSession(); errResult != nil {
+	ws, errResult := s.requireActiveAMDPSession()
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -209,7 +231,7 @@ func (s *Server) handleAMDPSetBreakpoint(ctx context.Context, request mcp.CallTo
 	line := int(lineFloat)
 
 	// Set breakpoint via WebSocket
-	if err := s.amdpWSClient.SetBreakpoint(ctx, procName, line); err != nil {
+	if err := ws.SetBreakpoint(ctx, procName, line); err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPSetBreakpoint failed: %v", err)), nil
 	}
 
@@ -217,11 +239,12 @@ func (s *Server) handleAMDPSetBreakpoint(ctx context.Context, request mcp.CallTo
 }
 
 func (s *Server) handleAMDPGetBreakpoints(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.requireActiveAMDPSession(); errResult != nil {
+	ws, errResult := s.requireActiveAMDPSession()
+	if errResult != nil {
 		return errResult, nil
 	}
 
-	result, err := s.amdpWSClient.GetBreakpoints(ctx)
+	result, err := ws.GetBreakpoints(ctx)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPGetBreakpoints failed: %v", err)), nil
 	}

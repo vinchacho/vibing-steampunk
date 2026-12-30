@@ -31,10 +31,11 @@ func (s *Server) transportService(ctx context.Context) (adt.TransportService, er
 	if s.transportWS != nil {
 		return s.transportWS(ctx)
 	}
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("the transport domain needs ZADT_VSP with ZCL_VSP_TRANSPORT_SERVICE (vsp install zadt-vsp): %w", err)
 	}
-	return s.debugWSClient, nil
+	return ws, nil
 }
 
 // checkOwnTarget refuses a call that names a target of its own, and a server

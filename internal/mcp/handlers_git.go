@@ -42,11 +42,12 @@ func (s *Server) routeGitAction(ctx context.Context, action, objectType, objectN
 // --- Git/abapGit Handlers ---
 
 func (s *Server) handleGitTypes(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.ensureWSConnected(ctx, "GitTypes"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "GitTypes")
+	if errResult != nil {
 		return errResult, nil
 	}
 
-	types, err := s.amdpWSClient.GitTypes(ctx)
+	types, err := ws.GitTypes(ctx)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("GitTypes failed: %v", err)), nil
 	}
@@ -68,7 +69,8 @@ func (s *Server) handleGitTypes(ctx context.Context, request mcp.CallToolRequest
 }
 
 func (s *Server) handleGitExport(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.ensureWSConnected(ctx, "GitExport"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "GitExport")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -102,7 +104,7 @@ func (s *Server) handleGitExport(ctx context.Context, request mcp.CallToolReques
 		return newToolResultError("Either packages or objects parameter is required"), nil
 	}
 
-	result, err := s.amdpWSClient.GitExport(ctx, params)
+	result, err := ws.GitExport(ctx, params)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("GitExport failed: %v", err)), nil
 	}

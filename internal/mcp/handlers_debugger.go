@@ -36,18 +36,13 @@ func (s *Server) routeDebuggerAction(ctx context.Context, action, objectType, ob
 // --- Debugger Session Handlers (WebSocket-based via ZADT_VSP) ---
 // All breakpoint operations use WebSocket for reliable CSRF-free communication.
 
-// ensureDebugWSClient ensures WebSocket debug client is connected.
-func (s *Server) ensureDebugWSClient(ctx context.Context) error {
-	if s.debugWSClient != nil && s.debugWSClient.IsConnected() {
-		return nil
-	}
-
+// ensureDebugWSClient returns the shared WebSocket debug client, connected if
+// needed. The caller uses that client for its whole call.
+func (s *Server) ensureDebugWSClient(ctx context.Context) (*adt.DebugWebSocketClient, error) {
 	// Built from the ADT client, so the upgrade carries the session that
 	// client holds at this moment (including the last refresh an HTTP call
 	// made; building it does not re-authenticate), or its password without one.
-	s.debugWSClient = s.adtClient.NewDebugWebSocketClient()
-
-	return s.debugWSClient.Connect(ctx)
+	return s.debugWS.get(ctx, s.adtClient.NewDebugWebSocketClient)
 }
 
 // The breakpoint half of the debugger, through SAP's own ADT resource on the
@@ -194,11 +189,12 @@ func (s *Server) handleCallRFC(ctx context.Context, request mcp.CallToolRequest)
 	}
 
 	// Ensure WebSocket client is connected
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("Failed to connect to ZADT_VSP WebSocket: %v. Ensure ZADT_VSP is deployed and SAPC/SICF are configured.", err)), nil
 	}
 
-	result, err := s.debugWSClient.CallRFC(ctx, function, params)
+	result, err := ws.CallRFC(ctx, function, params)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("CallRFC failed: %v", err)), nil
 	}

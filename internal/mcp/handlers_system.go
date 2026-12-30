@@ -121,8 +121,9 @@ func (s *Server) handleGetAbapHelp(ctx context.Context, request mcp.CallToolRequ
 
 	// Try to get real documentation from SAP system via WebSocket (ZADT_VSP)
 	// Use ensureWSConnected like GitExport does
-	if errResult := s.ensureWSConnected(ctx, "GetAbapHelp"); errResult == nil {
-		wsHelp, err := s.amdpWSClient.GetAbapDocumentation(ctx, keyword)
+	ws, errResult := s.ensureWSConnected(ctx, "GetAbapHelp")
+	if errResult == nil {
+		wsHelp, err := ws.GetAbapDocumentation(ctx, keyword)
 		if err == nil && wsHelp.Found && wsHelp.HTML != "" {
 			helpResult.Documentation = wsHelp.HTML
 		}

@@ -39,10 +39,10 @@ func TestWSAuthFollowsTheRefreshedSession(t *testing.T) {
 	// What a re-authentication does: replace the map wholesale.
 	s.adtClient.SetCookies(map[string]string{"SAP_SESSIONID_DEV_100": "fresh"})
 
-	if err := s.ensureDebugWSClient(context.Background()); err == nil {
+	if _, err := s.ensureDebugWSClient(context.Background()); err == nil {
 		t.Fatal("the server refuses every upgrade; the debug WebSocket connected")
 	}
-	if res := s.ensureWSConnected(context.Background(), "AMDPDebuggerStart"); res == nil {
+	if _, res := s.ensureWSConnected(context.Background(), "AMDPDebuggerStart"); res == nil {
 		t.Fatal("the server refuses every upgrade; the AMDP WebSocket connected")
 	}
 

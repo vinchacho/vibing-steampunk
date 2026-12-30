@@ -37,10 +37,17 @@ type AsyncTask struct {
 
 // Server wraps the MCP server with ADT client.
 type Server struct {
-	mcpServer     *server.MCPServer
-	adtClient     *adt.Client
-	amdpWSClient  *adt.AMDPWebSocketClient  // WebSocket-based AMDP client (ZADT_VSP)
-	debugWSClient *adt.DebugWebSocketClient // WebSocket-based debug client (ZADT_VSP)
+	mcpServer *server.MCPServer
+	adtClient *adt.Client
+	// The two ZADT_VSP connections tool calls share. Get them through
+	// ensureWSConnected and ensureDebugWSClient.
+	toolWS  sharedWS[*adt.AMDPWebSocketClient]  // reports, abapGit export, keyword help
+	debugWS sharedWS[*adt.DebugWebSocketClient] // function calls, transports, abapGit import
+	// The AMDP debug session, on a connection of its own: stopping it closes
+	// the connection, which no other call may lose by it.
+	amdpMu       sync.Mutex
+	amdpSess     *adt.AMDPWebSocketClient
+	amdpStarting bool
 	// transportWS, when set, replaces ZADT_VSP's transport domain (tests).
 	transportWS func(ctx context.Context) (adt.TransportService, error)
 	// gitWS, when set, replaces ZADT_VSP's git domain (tests).
@@ -533,29 +540,28 @@ func newToolResultError(message string) *mcp.CallToolResult {
 	return result
 }
 
-// ensureWSConnected ensures the WebSocket client is connected, creating it if needed.
-// Returns error result if connection fails, nil on success.
-func (s *Server) ensureWSConnected(ctx context.Context, toolName string) *mcp.CallToolResult {
-	if s.amdpWSClient == nil || !s.amdpWSClient.IsConnected() {
-		// Built from the ADT client, so the upgrade carries the session that
-		// client holds at this moment (including the last refresh an HTTP call
-		// made; building it does not re-authenticate), or its password without one.
-		s.amdpWSClient = s.adtClient.NewAMDPWebSocketClient()
-		if err := s.amdpWSClient.Connect(ctx); err != nil {
-			s.amdpWSClient = nil
-			return newToolResultError(fmt.Sprintf("%s: WebSocket connect failed: %v", toolName, err))
-		}
+// ensureWSConnected returns the shared WebSocket client, connected if needed,
+// or an error result. The caller uses that client for its whole call.
+func (s *Server) ensureWSConnected(ctx context.Context, toolName string) (*adt.AMDPWebSocketClient, *mcp.CallToolResult) {
+	// Built from the ADT client, so the upgrade carries the session that
+	// client holds at this moment (including the last refresh an HTTP call
+	// made; building it does not re-authenticate), or its password without one.
+	ws, err := s.toolWS.get(ctx, s.adtClient.NewAMDPWebSocketClient)
+	if err != nil {
+		return nil, newToolResultError(fmt.Sprintf("%s: WebSocket connect failed: %v", toolName, err))
 	}
-	return nil
+	return ws, nil
 }
 
-// requireActiveAMDPSession checks if there's an active AMDP debug session.
-// Returns error result if no session, nil if session is active.
-func (s *Server) requireActiveAMDPSession() *mcp.CallToolResult {
-	if s.amdpWSClient == nil || !s.amdpWSClient.IsActive() {
-		return newToolResultError("No active AMDP session. Use AMDPDebuggerStart first.")
+// requireActiveAMDPSession returns the active AMDP debug session, or an error
+// result if there is none.
+func (s *Server) requireActiveAMDPSession() (*adt.AMDPWebSocketClient, *mcp.CallToolResult) {
+	s.amdpMu.Lock()
+	defer s.amdpMu.Unlock()
+	if s.amdpSess == nil || !s.amdpSess.IsActive() {
+		return nil, newToolResultError("No active AMDP session. Use AMDPDebuggerStart first.")
 	}
-	return nil
+	return s.amdpSess, nil
 }
 
 // Tool handlers are in separate files:
