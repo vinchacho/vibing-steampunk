@@ -289,6 +289,9 @@ func (c *Client) ExecuteABAP(ctx context.Context, code string, opts *ExecuteABAP
 	}
 
 	// Step 6: Parse results - extract assertion messages
+	for _, program := range testResult.ProgramAlerts {
+		result.RawAlerts = append(result.RawAlerts, program.Alerts...)
+	}
 	for _, class := range testResult.Classes {
 		// A failure while the test class itself is being set up lands on the
 		// class rather than on the method, and a payload that dies in a
@@ -322,6 +325,10 @@ func (c *Client) ExecuteABAP(ctx context.Context, code string, opts *ExecuteABAP
 				fmt.Sprintf("%s activated, and the test run then came back empty.", programName),
 				"That is not evidence the code succeeded; it is the absence of evidence that it ran.",
 			},
+		}
+		for _, alert := range result.RawAlerts {
+			result.Failure.Details = append(result.Failure.Details, alert.Title)
+			result.Failure.Details = append(result.Failure.Details, alert.Details...)
 		}
 	}
 

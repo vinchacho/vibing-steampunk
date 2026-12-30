@@ -104,16 +104,26 @@ func parseSyntaxCheckResults(data []byte) ([]SyntaxCheckResult, error) {
 	type checkReport struct {
 		MessageList checkMessageList `xml:"checkMessageList"`
 	}
+	// An empty checklist (<chkl:messages/>) also says "nothing found". One with
+	// messages is refused: they would not be read here, and dropping them would
+	// call the source clean.
 	type checkRunReports struct {
 		Reports []checkReport `xml:"checkReport"`
+		Msgs    []struct{}    `xml:"msg"`
+	}
+	if err := checkAnswerRoot(data, "checkRunReports", "messages"); err != nil {
+		return nil, fmt.Errorf("syntax check: %w", err)
 	}
 
 	var resp checkRunReports
 	if err := xml.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("parsing syntax check response: %w", err)
 	}
+	if len(resp.Msgs) > 0 {
+		return nil, fmt.Errorf("syntax check: unexpected answer: %s, expected <checkRunReports>", describeAnswer("messages", data))
+	}
 
-	var results []SyntaxCheckResult
+	results := []SyntaxCheckResult{} // a clean check is [], not null
 	lineOffsetRegex := regexp.MustCompile(`([^#]+)#start=(\d+),(\d+)`)
 
 	for _, report := range resp.Reports {
@@ -385,27 +395,36 @@ func parseActivationResult(data []byte) (*ActivationResult, error) {
 		Props   *properties     `xml:"properties"`
 		Msgs    []msg           `xml:"msg"`
 		Entries []inactiveEntry `xml:"entry"`
-		// Wrapped shape.
-		Messages messages        `xml:"messages"`
-		Inactive inactiveObjects `xml:"inactiveObjects"`
+		// Wrapped shape. Pointers, so that a wrapper around neither shows.
+		Messages *messages        `xml:"messages"`
+		Inactive *inactiveObjects `xml:"inactiveObjects"`
 	}
 
 	var resp response
-	if err := xml.Unmarshal(data, &resp); err != nil {
-		// If parsing fails, try to extract any error message
+	err := xml.Unmarshal(data, &resp)
+	wrapped := resp.Messages != nil || resp.Inactive != nil
+	root := answerRoot(data)
+	if err != nil || (!wrapped && root != "messages" && root != "inactiveObjects") {
+		// Not a checklist, so it says nothing about the activation either way.
+		// The object may be active or not, and its source may be saved.
 		result.Success = false
 		result.Messages = append(result.Messages, ActivationResultMessage{
-			Type:      "E",
-			ShortText: string(data),
+			Type: "E",
+			ShortText: "activation result unknown, check the inactive objects: SAP answered with " +
+				describeAnswer(root, data),
 		})
 		return result, nil
 	}
 
-	msgs := append(append([]msg{}, resp.Msgs...), resp.Messages.Msgs...)
-	entries := append(append([]inactiveEntry{}, resp.Entries...), resp.Inactive.Entries...)
-	props := resp.Props
-	if props == nil {
-		props = resp.Messages.Props
+	msgs, entries, props := resp.Msgs, resp.Entries, resp.Props
+	if resp.Messages != nil {
+		msgs = append(msgs, resp.Messages.Msgs...)
+		if props == nil {
+			props = resp.Messages.Props
+		}
+	}
+	if resp.Inactive != nil {
+		entries = append(entries, resp.Inactive.Entries...)
 	}
 
 	for _, m := range msgs {
@@ -477,6 +496,9 @@ func (c *Client) GetInactiveObjects(ctx context.Context) ([]InactiveObjectRecord
 func parseInactiveObjects(data []byte) ([]InactiveObjectRecord, error) {
 	if len(data) == 0 {
 		return []InactiveObjectRecord{}, nil
+	}
+	if err := checkAnswerRoot(data, "inactiveObjects"); err != nil {
+		return nil, fmt.Errorf("inactive objects: %w", err)
 	}
 
 	// Strip namespace prefixes
@@ -827,6 +849,19 @@ func (c *Client) checkUnitTestRisk(flags *UnitTestRunFlags, opName string) error
 // UnitTestResult represents the complete result of a unit test run.
 type UnitTestResult struct {
 	Classes []UnitTestClass `json:"classes"`
+	// ProgramAlerts are the alerts ABAP Unit filed on a whole program (or on
+	// the run) rather than on a test class: a test include that does not
+	// compile, a program it could not run.
+	ProgramAlerts []UnitTestProgramAlerts `json:"programAlerts,omitempty"`
+}
+
+// UnitTestProgramAlerts are the alerts filed on one program. Name is empty
+// for alerts filed on the run itself.
+type UnitTestProgramAlerts struct {
+	URI    string          `json:"uri,omitempty"`
+	Type   string          `json:"type,omitempty"`
+	Name   string          `json:"name,omitempty"`
+	Alerts []UnitTestAlert `json:"alerts"`
 }
 
 // UnitTestProgram groups test classes by their parent program/class.
@@ -942,6 +977,10 @@ func parseUnitTestResult(data []byte) (*UnitTestResult, error) {
 		fmt.Fprintf(os.Stderr, "[DEBUG] Raw ABAP Unit XML saved to aunit_debug.xml (%d bytes)\n", len(data))
 	}
 
+	if err := checkAnswerRoot(data, "runResult"); err != nil {
+		return nil, fmt.Errorf("unit test run: %w", err)
+	}
+
 	// Strip namespace prefixes and declarations for consistent parsing
 	xmlStr := string(data)
 	xmlStr = strings.ReplaceAll(xmlStr, "aunit:", "")
@@ -997,14 +1036,16 @@ func parseUnitTestResult(data []byte) (*UnitTestResult, error) {
 		} `xml:"alerts"`
 	}
 	type program struct {
-		URI         string `xml:"uri,attr"`
-		Type        string `xml:"type,attr"`
-		Name        string `xml:"name,attr"`
+		URI         string  `xml:"uri,attr"`
+		Type        string  `xml:"type,attr"`
+		Name        string  `xml:"name,attr"`
+		Alerts      []alert `xml:"alerts>alert"`
 		TestClasses struct {
 			Items []testClass `xml:"testClass"`
 		} `xml:"testClasses"`
 	}
 	type runResult struct {
+		Alerts   []alert   `xml:"alerts>alert"`
 		Programs []program `xml:"program"`
 	}
 
@@ -1046,7 +1087,14 @@ func parseUnitTestResult(data []byte) (*UnitTestResult, error) {
 		return result
 	}
 
+	if alerts := convertAlerts(resp.Alerts); len(alerts) > 0 {
+		result.ProgramAlerts = append(result.ProgramAlerts, UnitTestProgramAlerts{Alerts: alerts})
+	}
 	for _, prog := range resp.Programs {
+		if alerts := convertAlerts(prog.Alerts); len(alerts) > 0 {
+			result.ProgramAlerts = append(result.ProgramAlerts, UnitTestProgramAlerts{
+				URI: prog.URI, Type: prog.Type, Name: prog.Name, Alerts: alerts})
+		}
 		for _, tc := range prog.TestClasses.Items {
 			class := UnitTestClass{
 				URI:              tc.URI,
@@ -1175,6 +1223,9 @@ func (c *Client) GetATCCustomizing(ctx context.Context) (*ATCCustomizing, error)
 }
 
 func parseATCCustomizing(data []byte) (*ATCCustomizing, error) {
+	if err := checkAnswerRoot(data, "customizing"); err != nil {
+		return nil, fmt.Errorf("ATC customizing: %w", err)
+	}
 	xmlStr := string(data)
 	// Strip namespace prefix for easier parsing
 	xmlStr = strings.ReplaceAll(xmlStr, "atccust:", "")
@@ -1291,6 +1342,9 @@ func (c *Client) CreateATCRun(ctx context.Context, worklistID string, objectURL 
 }
 
 func parseATCRunResult(data []byte) (*ATCRunResult, error) {
+	if err := checkAnswerRoot(data, "worklistRun"); err != nil {
+		return nil, fmt.Errorf("ATC run: %w", err)
+	}
 	xmlStr := string(data)
 	xmlStr = strings.ReplaceAll(xmlStr, "atcworklist:", "")
 
@@ -1344,6 +1398,9 @@ func (c *Client) GetATCWorklist(ctx context.Context, worklistID string, includeE
 }
 
 func parseATCWorklist(data []byte) (*ATCWorklist, error) {
+	if err := checkAnswerRoot(data, "worklist"); err != nil {
+		return nil, fmt.Errorf("ATC worklist: %w", err)
+	}
 	xmlStr := string(data)
 	xmlStr = strings.ReplaceAll(xmlStr, "atcworklist:", "")
 	xmlStr = strings.ReplaceAll(xmlStr, "atcobject:", "")

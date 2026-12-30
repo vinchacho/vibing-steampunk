@@ -13,9 +13,15 @@ import (
 
 // CoverageResult contains line-level coverage data from a test run.
 type CoverageResult struct {
-	Statements     CoverageStats              `json:"statements"`
-	Branches       CoverageStats              `json:"branches,omitempty"`
-	Procedures     CoverageStats              `json:"procedures,omitempty"`
+	// Measured is true when SAP's answer held coverage figures. Without them
+	// the stats below are absent, not zero: a run nobody measured is not a run
+	// that covered nothing.
+	Measured bool `json:"measured"`
+	// Note says why Measured is false.
+	Note           string                     `json:"note,omitempty"`
+	Statements     CoverageStats              `json:"statements,omitzero"`
+	Branches       CoverageStats              `json:"branches,omitzero"`
+	Procedures     CoverageStats              `json:"procedures,omitzero"`
 	SourceCoverage map[string]*SourceCoverage `json:"sourceCoverage,omitempty"`
 }
 
@@ -82,9 +88,14 @@ func (c *Client) GetCodeCoverage(ctx context.Context, objectURL string, flags *U
 	return parseCoverageResult(resp.Body)
 }
 
+const coverageNotMeasured = "SAP's answer holds no coverage figures, so coverage was not measured; this is not 0%"
+
 func parseCoverageResult(data []byte) (*CoverageResult, error) {
 	if len(data) == 0 {
-		return &CoverageResult{}, nil
+		return &CoverageResult{Note: coverageNotMeasured}, nil
+	}
+	if err := checkAnswerRoot(data, "runResult"); err != nil {
+		return nil, fmt.Errorf("coverage run: %w", err)
 	}
 
 	xmlStr := string(data)
@@ -116,14 +127,16 @@ func parseCoverageResult(data []byte) (*CoverageResult, error) {
 
 	var resp coverageResponse
 	if err := xml.Unmarshal([]byte(xmlStr), &resp); err != nil {
-		// If coverage data isn't in expected format, return empty
-		return &CoverageResult{
-			Statements: CoverageStats{},
-		}, nil
+		return nil, fmt.Errorf("parsing coverage result: %w", err)
 	}
 
 	result := &CoverageResult{
 		SourceCoverage: make(map[string]*SourceCoverage),
+	}
+	cov := resp.Coverage
+	result.Measured = len(cov.Statement)+len(cov.Branch)+len(cov.Procedure) > 0
+	if !result.Measured {
+		result.Note = coverageNotMeasured
 	}
 
 	// Aggregate statement coverage

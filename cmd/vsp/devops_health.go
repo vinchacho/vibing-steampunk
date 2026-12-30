@@ -258,6 +258,7 @@ func collectPackageTestsWithDetails(ctx context.Context, client *adt.Client, pkg
 			continue
 		}
 		combined.Classes = append(combined.Classes, result.Classes...)
+		combined.ProgramAlerts = append(combined.ProgramAlerts, result.ProgramAlerts...)
 		c, m, a := adtsource.UnitTestCounts(result)
 		totalClasses += c
 		totalMethods += m

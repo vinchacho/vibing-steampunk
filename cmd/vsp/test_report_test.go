@@ -107,3 +107,24 @@ func TestPrintUnitTestReportGreenRunPasses(t *testing.T) {
 		}
 	}
 }
+
+// An alert filed on the whole program is printed and fails the command, also
+// when every test method that did run passed.
+func TestPrintUnitTestReportShowsProgramFailure(t *testing.T) {
+	result := &adt.UnitTestResult{
+		Classes: []adt.UnitTestClass{{Name: "LTC_A", TestMethods: []adt.UnitTestMethod{{Name: "M1"}}}},
+		ProgramAlerts: []adt.UnitTestProgramAlerts{{Name: "ZCL_DEMO", Alerts: []adt.UnitTestAlert{
+			{Kind: "exception", Severity: "critical", Title: "Demo syntax error", Details: []string{"Demo detail"}}}}},
+	}
+	for _, onlyFailures := range []bool{false, true} {
+		var out strings.Builder
+		if err := printUnitTestReport(&out, result, onlyFailures, false); err == nil {
+			t.Errorf("onlyFailures=%v: exit code says ok", onlyFailures)
+		}
+		for _, want := range []string{"Program: ZCL_DEMO", "Demo syntax error", "Demo detail", "1 program-level failure(s)"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("onlyFailures=%v: missing %q in:\n%s", onlyFailures, want, out.String())
+			}
+		}
+	}
+}

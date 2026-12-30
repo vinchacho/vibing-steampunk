@@ -3,6 +3,7 @@ package dsl
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -256,7 +257,32 @@ func (t *TestRunner) runSingleTest(ctx context.Context, obj ObjectRef) TestResul
 
 	// Parse results
 	result.Success = true
+	// A failure filed on a program or a class has no method to count it on.
+	failOn := func(name string, alerts []adt.UnitTestAlert) {
+		for _, alert := range alerts {
+			if adt.UnitTestAlertFails(alert) {
+				result.Success = false
+				if result.Error == "" {
+					result.Error = strings.TrimSpace(name + " " + alert.Title)
+				}
+			}
+		}
+	}
+	for _, program := range testResult.ProgramAlerts {
+		failOn(program.Name, program.Alerts)
+	}
 	for _, class := range testResult.Classes {
+		failOn(class.Name, class.Alerts)
+		// Listed but refused, most often for its risk level: not a pass.
+		if adt.UnitTestClassNotRun(class) {
+			result.Success = false
+			if result.Error == "" {
+				result.Error = "ABAP Unit did not run test class " + class.Name
+				if len(class.Alerts) > 0 {
+					result.Error += ": " + class.Alerts[0].Title
+				}
+			}
+		}
 		classResult := TestClassResult{
 			Name:    class.Name,
 			Methods: make([]TestMethodResult, 0, len(class.TestMethods)),
@@ -302,7 +328,7 @@ func (t *TestRunner) resolveObjects(ctx context.Context) ([]ObjectRef, error) {
 		if obj.Type == TypePackage {
 			// Search for testable objects in package
 			search := Search(t.client).
-				Query(obj.Name + "/*").
+				Query(obj.Name+"/*").
 				Types(TypeClass, TypeProgram).
 				MaxResults(500)
 
@@ -355,6 +381,25 @@ func (t *TestRunner) aggregateResult(summary *TestSummary, result TestResult) {
 	summary.PassedTests += result.PassedTests
 	summary.FailedTests += result.FailedTests
 	summary.SkippedTests += result.SkippedTests
+}
+
+// Failure says why the run is not a pass, "" if it is one. Failed methods are
+// only one way to fail: an object whose tests could not run, or whose program
+// or test class failed as a whole, has no failed method to count.
+func (s *TestSummary) Failure() string {
+	if s.FailedTests > 0 {
+		return fmt.Sprintf("%d tests failed", s.FailedTests)
+	}
+	if s.FailedObjects == 0 {
+		return ""
+	}
+	reason := fmt.Sprintf("the tests of %d object(s) failed or did not run", s.FailedObjects)
+	for _, r := range s.Results {
+		if !r.Success && r.Error != "" {
+			return fmt.Sprintf("%s: %s: %s", reason, r.Object.Name, r.Error)
+		}
+	}
+	return reason
 }
 
 // --- Convenience Functions ---

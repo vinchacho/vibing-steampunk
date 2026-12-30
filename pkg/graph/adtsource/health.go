@@ -12,12 +12,16 @@ import (
 // differ in what else they carry.
 
 // UnitTestCounts counts the test classes, test methods and alerts in a run.
-// An alert raised on a class counts as well as one raised on a method.
+// An alert raised on a class or a whole program counts as well as one raised
+// on a method.
 func UnitTestCounts(result *adt.UnitTestResult) (classes, methods, alerts int) {
 	if result == nil {
 		return 0, 0, 0
 	}
 	classes = len(result.Classes)
+	for _, p := range result.ProgramAlerts {
+		alerts += len(p.Alerts)
+	}
 	for _, c := range result.Classes {
 		methods += len(c.TestMethods)
 		alerts += len(c.Alerts)
