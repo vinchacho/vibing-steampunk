@@ -53,7 +53,7 @@ func (c *Client) GetSource(ctx context.Context, objectType, name string, opts *G
 	}
 
 	objectType = strings.ToUpper(objectType)
-	name = strings.ToUpper(name)
+	name = strings.ToUpper(unescapeObjectName(name))
 
 	switch objectType {
 	case "PROG":
@@ -309,7 +309,7 @@ func (c *Client) WriteSource(ctx context.Context, objectType, name, source strin
 	}
 
 	objectType = strings.ToUpper(objectType)
-	name = strings.ToUpper(name)
+	name = strings.ToUpper(unescapeObjectName(name))
 
 	result := &WriteSourceResult{
 		ObjectType: objectType,

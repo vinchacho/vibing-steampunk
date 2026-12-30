@@ -516,7 +516,7 @@ func runDebugCommand(ctx context.Context, dbg *saprfc.Debugger, line string) err
 		bp := saprfc.AMDPBreakpoint{
 			ClientID: "vsp-1",
 			URI: fmt.Sprintf("/sap/bc/adt/oo/classes/%s/source/main#start=%d",
-				strings.ToLower(name), num(2)),
+				adt.EscapeObjectName(strings.ToLower(name)), num(2)),
 			Name: name,
 			Type: "CLAS/OC",
 		}

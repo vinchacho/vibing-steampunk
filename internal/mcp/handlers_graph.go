@@ -1646,7 +1646,7 @@ func (s *Server) backfillUsagePackages(ctx context.Context, callers []graph.Call
 // answered "this object has no name to look up", and had done since it shipped.
 // The rest of the codebase escapes here; this was the one place that did not.
 func buildADTObjectURL(objType, objName string) string {
-	name := url.PathEscape(strings.ToLower(objName))
+	name := adt.EscapeObjectName(strings.ToLower(objName))
 	switch objType {
 	case "CLAS":
 		return "/sap/bc/adt/oo/classes/" + name

@@ -57,6 +57,13 @@ func unescapeObjectName(name string) string {
 	return name
 }
 
+// EscapeObjectName returns an object name as one segment of an ADT path. The
+// name may be raw (/DMO/CL_FLIGHT) or already escaped (%2FDMO%2FCL_FLIGHT);
+// either way it is escaped exactly once. Its case is left as it is.
+func EscapeObjectName(name string) string {
+	return url.PathEscape(unescapeObjectName(name))
+}
+
 // GetClassIncludeURL returns the URL for a class include.
 // Supports namespaced classes like /UI5/CL_REPOSITORY_LOAD.
 func GetClassIncludeURL(className string, includeType ClassIncludeType) string {

@@ -54,7 +54,7 @@ func runTest(cmd *cobra.Command, args []string) error {
 	var objectURL string
 	if packageName != "" {
 		// Package-level test
-		objectURL = fmt.Sprintf("/sap/bc/adt/packages/%s", strings.ToUpper(packageName))
+		objectURL = adt.GetObjectURL(adt.ObjectTypePackage, packageName, "")
 	} else {
 		// Object-level test
 		if len(args) != 2 {

@@ -42,7 +42,7 @@ type TypeInfo struct {
 func (c *Client) GetTypeInfo(ctx context.Context, typeName string) (*TypeInfo, error) {
 	typeName = strings.ToUpper(typeName)
 
-	resp, err := c.transport.Request(ctx, fmt.Sprintf("/sap/bc/adt/ddic/dataelements/%s", typeName), &RequestOptions{
+	resp, err := c.transport.Request(ctx, fmt.Sprintf("/sap/bc/adt/ddic/dataelements/%s", EscapeObjectName(typeName)), &RequestOptions{
 		Method: http.MethodGet,
 		// The versioned vocabulary type, not application/xml. This endpoint
 		// refuses the generic one with 406 "The message content is not

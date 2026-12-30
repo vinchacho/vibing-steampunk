@@ -147,7 +147,7 @@ func (c *Client) CreateTable(ctx context.Context, opts CreateTableOptions) error
 	}
 
 	// Step 2: Lock, update source, unlock
-	tableURL := fmt.Sprintf("/sap/bc/adt/ddic/tables/%s", strings.ToLower(opts.Name))
+	tableURL := GetObjectURL(ObjectTypeTable, opts.Name, "")
 	sourceURL := tableURL + "/source/main"
 
 	// The table was just created in opts.Package, which the gate above

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/vinchacho/vibing-steampunk/pkg/adt"
 	"github.com/vinchacho/vibing-steampunk/pkg/saprfc"
 )
 
@@ -85,7 +86,7 @@ func (s *Server) amdpADTBreakpoint(ctx context.Context, dbg *saprfc.Debugger, pa
 	bp := saprfc.AMDPBreakpoint{
 		ClientID: "vsp-mcp-1",
 		URI: fmt.Sprintf("/sap/bc/adt/oo/classes/%s/source/main#start=%d",
-			strings.ToLower(class), line),
+			adt.EscapeObjectName(strings.ToLower(class)), line),
 		Name: class,
 		Type: "CLAS/OC",
 	}

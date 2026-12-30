@@ -28,7 +28,7 @@ func (c *Client) PackageExists(ctx context.Context, packageName string) (bool, e
 	if packageName == "" {
 		return false, fmt.Errorf("empty package name")
 	}
-	objectURL := fmt.Sprintf("/sap/bc/adt/packages/%s", url.PathEscape(strings.ToUpper(packageName)))
+	objectURL := fmt.Sprintf("/sap/bc/adt/packages/%s", EscapeObjectName(strings.ToUpper(packageName)))
 	_, err := c.transport.Request(ctx, objectURL, &RequestOptions{
 		Method: http.MethodGet,
 		Accept: "application/*",

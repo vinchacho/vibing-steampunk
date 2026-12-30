@@ -163,6 +163,12 @@ func (c *Client) EditSource(ctx context.Context, objectURL, oldString, newString
 //	  "METHOD foo.\n  rv_result = 42.\n  ENDMETHOD.",
 //	  &EditSourceOptions{Method: "FOO"})
 func (c *Client) EditSourceWithOptions(ctx context.Context, objectURL, oldString, newString string, opts *EditSourceOptions) (*EditSourceResult, error) {
+	// A class include is its own source: the /source/main some callers append,
+	// as every other object has one, is not part of its address.
+	if lower := lowerASCII(objectURL); strings.Contains(lower, "/oo/classes/") && strings.Contains(lower, "/includes/") {
+		objectURL = objectURL[:len(strings.TrimSuffix(lower, "/source/main"))]
+	}
+
 	// Default options
 	if opts == nil {
 		opts = &EditSourceOptions{SyntaxCheck: true}

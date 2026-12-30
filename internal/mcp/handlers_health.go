@@ -447,7 +447,7 @@ func buildHealthObjectURL(objType, objName, parent string) string {
 		if parent == "" {
 			return ""
 		}
-		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s", strings.ToLower(parent), strings.ToLower(objName))
+		return fmt.Sprintf("/sap/bc/adt/functions/groups/%s/fmodules/%s", adt.EscapeObjectName(strings.ToLower(parent)), adt.EscapeObjectName(strings.ToLower(objName)))
 	default:
 		return ""
 	}
