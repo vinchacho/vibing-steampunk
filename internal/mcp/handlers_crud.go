@@ -806,11 +806,12 @@ func (s *Server) handleMoveObject(ctx context.Context, request mcp.CallToolReque
 	}
 
 	// Ensure WebSocket client is connected
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return newToolResultError(fmt.Sprintf("Failed to connect to ZADT_VSP WebSocket: %v. Ensure ZADT_VSP is deployed and SAPC/SICF are configured.", err)), nil
 	}
 
-	result, err := s.debugWSClient.MoveObject(ctx, objectType, objectName, newPackage)
+	result, err := ws.MoveObject(ctx, objectType, objectName, newPackage)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("MoveObject failed: %v", err)), nil
 	}

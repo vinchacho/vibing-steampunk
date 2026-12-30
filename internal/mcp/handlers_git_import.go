@@ -21,10 +21,11 @@ func (s *Server) gitService(ctx context.Context) (adt.GitService, error) {
 	if s.gitWS != nil {
 		return s.gitWS(ctx)
 	}
-	if err := s.ensureDebugWSClient(ctx); err != nil {
+	ws, err := s.ensureDebugWSClient(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("the abapGit import needs ZADT_VSP with ZCL_VSP_GIT_SERVICE and abapGit on the system (vsp install zadt-vsp): %w", err)
 	}
-	return s.debugWSClient, nil
+	return ws, nil
 }
 
 const (

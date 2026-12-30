@@ -46,7 +46,8 @@ func (s *Server) handleRunReport(ctx context.Context, request mcp.CallToolReques
 	}
 
 	// Ensure WebSocket is connected
-	if errResult := s.ensureWSConnected(ctx, "RunReport"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "RunReport")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -73,7 +74,7 @@ func (s *Server) handleRunReport(ctx context.Context, request mcp.CallToolReques
 	}
 
 	// Step 1: Schedule background job via WebSocket
-	result, err := s.amdpWSClient.RunReport(ctx, params)
+	result, err := ws.RunReport(ctx, params)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("RunReport failed: %v", err)), nil
 	}
@@ -89,7 +90,7 @@ func (s *Server) handleRunReport(ctx context.Context, request mcp.CallToolReques
 	defer cancel()
 
 	for {
-		jobStatus, err = s.amdpWSClient.GetJobStatus(pollCtx, result.JobName, result.JobCount)
+		jobStatus, err = ws.GetJobStatus(pollCtx, result.JobName, result.JobCount)
 		if err != nil {
 			return newToolResultError(fmt.Sprintf("GetJobStatus failed: %v", err)), nil
 		}
@@ -116,7 +117,7 @@ func (s *Server) handleRunReport(ctx context.Context, request mcp.CallToolReques
 	if len(jobStatus.SpoolIDs) > 0 {
 		sb.WriteString("Spool Output:\n")
 		for _, spoolID := range jobStatus.SpoolIDs {
-			spoolResult, err := s.amdpWSClient.GetSpoolOutput(ctx, spoolID)
+			spoolResult, err := ws.GetSpoolOutput(ctx, spoolID)
 			if err != nil {
 				fmt.Fprintf(&sb, "  [Spool %s: error reading - %v]\n", spoolID, err)
 				continue
@@ -147,7 +148,8 @@ func (s *Server) handleRunReportAsync(ctx context.Context, request mcp.CallToolR
 	}
 
 	// Ensure WebSocket is connected
-	if errResult := s.ensureWSConnected(ctx, "RunReportAsync"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "RunReportAsync")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -191,7 +193,7 @@ func (s *Server) handleRunReportAsync(ctx context.Context, request mcp.CallToolR
 		bgCtx := context.Background()
 
 		// Step 1: Schedule background job
-		result, err := s.amdpWSClient.RunReport(bgCtx, params)
+		result, err := ws.RunReport(bgCtx, params)
 		if err != nil {
 			s.asyncTasksMu.Lock()
 			now := time.Now()
@@ -218,7 +220,7 @@ func (s *Server) handleRunReportAsync(ctx context.Context, request mcp.CallToolR
 
 		var jobStatus *adt.JobStatusResult
 		for {
-			jobStatus, err = s.amdpWSClient.GetJobStatus(pollCtx, result.JobName, result.JobCount)
+			jobStatus, err = ws.GetJobStatus(pollCtx, result.JobName, result.JobCount)
 			if err != nil {
 				s.asyncTasksMu.Lock()
 				now := time.Now()
@@ -251,7 +253,7 @@ func (s *Server) handleRunReportAsync(ctx context.Context, request mcp.CallToolR
 		var spoolOutput strings.Builder
 		if len(jobStatus.SpoolIDs) > 0 {
 			for _, spoolID := range jobStatus.SpoolIDs {
-				spoolResult, err := s.amdpWSClient.GetSpoolOutput(bgCtx, spoolID)
+				spoolResult, err := ws.GetSpoolOutput(bgCtx, spoolID)
 				if err != nil {
 					fmt.Fprintf(&spoolOutput, "[Spool %s: error - %v]\n", spoolID, err)
 					continue
@@ -345,7 +347,8 @@ func (s *Server) handleGetAsyncResult(ctx context.Context, request mcp.CallToolR
 }
 
 func (s *Server) handleGetVariants(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.ensureWSConnected(ctx, "GetVariants"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "GetVariants")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -354,7 +357,7 @@ func (s *Server) handleGetVariants(ctx context.Context, request mcp.CallToolRequ
 		return newToolResultError("report parameter is required"), nil
 	}
 
-	result, err := s.amdpWSClient.GetVariants(ctx, report)
+	result, err := ws.GetVariants(ctx, report)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("GetVariants failed: %v", err)), nil
 	}
@@ -378,7 +381,8 @@ func (s *Server) handleGetVariants(ctx context.Context, request mcp.CallToolRequ
 }
 
 func (s *Server) handleGetTextElements(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if errResult := s.ensureWSConnected(ctx, "GetTextElements"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "GetTextElements")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -389,7 +393,7 @@ func (s *Server) handleGetTextElements(ctx context.Context, request mcp.CallTool
 
 	language, _ := request.GetArguments()["language"].(string)
 
-	result, err := s.amdpWSClient.GetTextElements(ctx, program, language)
+	result, err := ws.GetTextElements(ctx, program, language)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("GetTextElements failed: %v", err)), nil
 	}
@@ -426,7 +430,8 @@ func (s *Server) handleSetTextElements(ctx context.Context, request mcp.CallTool
 		return newToolResultError(err.Error()), nil
 	}
 
-	if errResult := s.ensureWSConnected(ctx, "SetTextElements"); errResult != nil {
+	ws, errResult := s.ensureWSConnected(ctx, "SetTextElements")
+	if errResult != nil {
 		return errResult, nil
 	}
 
@@ -471,7 +476,7 @@ func (s *Server) handleSetTextElements(ctx context.Context, request mcp.CallTool
 		return newToolResultError("At least one of selection_texts, text_symbols, or heading_texts is required"), nil
 	}
 
-	result, err := s.amdpWSClient.SetTextElements(ctx, params)
+	result, err := ws.SetTextElements(ctx, params)
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("SetTextElements failed: %v", err)), nil
 	}
