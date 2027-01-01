@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -38,7 +39,31 @@ func (s *Server) routeAMDPAction(ctx context.Context, action, objectType, object
 
 // --- AMDP (HANA) Debugger Handlers ---
 
+// amdpDebugUser reads the user to debug; empty means the logged-on one. SAP
+// cuts the name to 12 characters, which could turn it into somebody else's, so
+// a name that cannot be right is refused instead of sent.
+func amdpDebugUser(args map[string]any) (string, error) {
+	raw, given := args["user"]
+	if !given || raw == nil {
+		return "", nil
+	}
+	user, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("user must be text, got %v", raw)
+	}
+	user = strings.ToUpper(strings.TrimSpace(user))
+	if utf8.RuneCountInString(user) > 12 || strings.ContainsAny(user, `"\`) {
+		return "", fmt.Errorf("%q is not an SAP user name", user)
+	}
+	return user, nil
+}
+
 func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	user, err := amdpDebugUser(request.GetArguments())
+	if err != nil {
+		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart: %v", err)), nil
+	}
+
 	// Reserve the session first: a second start meanwhile is refused instead
 	// of leaving one of the two connections open and forgotten.
 	s.amdpMu.Lock()
@@ -73,7 +98,7 @@ func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallTo
 		cascadeMode = cm
 	}
 
-	if err := ws.Start(ctx, cascadeMode); err != nil {
+	if err := ws.Start(ctx, user, cascadeMode); err != nil {
 		_ = ws.Close()
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart failed: %v", err)), nil
 	}
@@ -81,6 +106,13 @@ func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallTo
 
 	var sb strings.Builder
 	sb.WriteString("AMDP Debug Session Started (WebSocket via ZADT_VSP)\n\n")
+	if user == "" {
+		user = ws.GetUser()
+	}
+	if user == "" {
+		user = "the logged-on user"
+	}
+	fmt.Fprintf(&sb, "Debugging: %s (any AMDP debug session this user already had open was ended)\n", user)
 	fmt.Fprintf(&sb, "Cascade Mode: %s\n", cascadeMode)
 	sb.WriteString("\nSession uses WebSocket connection to ZADT_VSP APC handler.")
 	sb.WriteString("\nUse AMDPDebuggerStep, AMDPGetVariables to interact.")

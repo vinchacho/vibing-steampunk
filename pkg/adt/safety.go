@@ -42,9 +42,6 @@ type SafetyConfig struct {
 	// Supports wildcards: "Z*" matches all packages starting with Z
 	AllowedPackages []string
 
-	// DryRun mode - log operations but don't execute them (useful for testing)
-	DryRun bool
-
 	// EnableTransports explicitly enables transport management operations
 	// By default false - requires conscious opt-in to work with transports
 	// When false, all transport operations (create, release, list) are blocked
@@ -206,11 +203,6 @@ const (
 // IsOperationAllowed checks if an operation type is allowed by the safety config
 func (s *SafetyConfig) IsOperationAllowed(op OperationType) bool {
 	opChar := rune(op)
-
-	// Check DryRun - all operations are "allowed" but won't execute
-	if s.DryRun {
-		return true
-	}
 
 	// Check ReadOnly mode - blocks all write operations
 	if s.ReadOnly {
@@ -440,10 +432,6 @@ func (s *SafetyConfig) String() string {
 
 	if s.BlockFreeSQL {
 		parts = append(parts, "NO-FREE-SQL")
-	}
-
-	if s.DryRun {
-		parts = append(parts, "DRY-RUN")
 	}
 
 	if s.AllowedOps != "" {

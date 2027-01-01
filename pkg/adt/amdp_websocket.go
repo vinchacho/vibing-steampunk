@@ -55,14 +55,18 @@ func (c *AMDPWebSocketClient) sendRequest(ctx context.Context, action string, pa
 	return c.SendDomainRequest(ctx, "amdp", action, params, 60*time.Second)
 }
 
-// Start starts an AMDP debug session.
-func (c *AMDPWebSocketClient) Start(ctx context.Context, cascadeMode string) error {
+// Start starts an AMDP debug session for user, or for the logged-on user when
+// it is empty. ZADT_VSP ends any AMDP debug session that user already has open.
+func (c *AMDPWebSocketClient) Start(ctx context.Context, user, cascadeMode string) error {
+	if user == "" {
+		user = c.GetUser()
+	}
 	if cascadeMode == "" {
 		cascadeMode = "FULL"
 	}
 
 	params := map[string]any{
-		"user":        c.GetUser(),
+		"user":        user,
 		"cascadeMode": cascadeMode,
 	}
 

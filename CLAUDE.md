@@ -103,6 +103,7 @@ SAP_URL=http://host:50000 SAP_USER=user SAP_PASSWORD=pass ./vsp
 | `SAP_VERBOSE` / `--verbose` | Enable verbose logging to stderr |
 | `SAP_EXPECT` / `--expect` | Pin the connection to `SID[.CLIENT][/USER]`; refuse to log on or work against anything else |
 | `VSP_CACHE` / `VSP_CACHE_TTL` / `VSP_CACHE_PATH` | Response cache for GETs (in memory, or SQLite with a path); emptied on any write |
+| `VSP_HTTP_TRACE` / `VSP_TRACE_LOG` | `1` dumps each HTTP request and response to stderr (or to the named file) without secrets or bodies; `body` also prints the start of each body, so don't share that output |
 | **Safety Configuration** | |
 | `SAP_READ_ONLY` / `--read-only` | Block all write operations (default: false) |
 | `SAP_BLOCK_FREE_SQL` / `--block-free-sql` | Block RunQuery execution (default: false) |

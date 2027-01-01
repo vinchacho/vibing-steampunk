@@ -40,7 +40,7 @@ AMDP debugging over ADT (nothing installed on the server; breakpoints fire):
 
 AMDP debugging over the ZADT_VSP WebSocket (older route; its breakpoints have
 never been observed to fire):
-  SAP(action="debug", target="AMDP_START", params={"cascade_mode": "FULL"})
+  SAP(action="debug", target="AMDP_START", params={"user": "TESTUSER", "cascade_mode": "FULL"})   # user: default yourself; ends that user's open AMDP session
   SAP(action="debug", target="AMDP_RESUME")
   SAP(action="debug", target="AMDP_STEP", params={"step_type": "stepInto"})
   SAP(action="debug", target="AMDP_STOP")

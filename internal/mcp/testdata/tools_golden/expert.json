@@ -25,9 +25,13 @@
         "idempotentHint": false,
         "openWorldHint": true
       },
-      "description": "Start an AMDP (HANA SQLScript) debug session with persistent goroutine. Creates a background goroutine that maintains the HTTP session cookies. Use AMDPDebuggerStep/AMDPGetVariables to interact, AMDPDebuggerStop to terminate.",
+      "description": "Start an AMDP (HANA SQLScript) debug session with persistent goroutine. Creates a background goroutine that maintains the HTTP session cookies. Use AMDPDebuggerStep/AMDPGetVariables to interact, AMDPDebuggerStop to terminate. Ends any AMDP debug session the debugged user already has open.",
       "inputSchema": {
         "properties": {
+          "cascade_mode": {
+            "description": "Cascade mode: FULL (default) or NONE",
+            "type": "string"
+          },
           "user": {
             "description": "User to debug (defaults to current user)",
             "type": "string"

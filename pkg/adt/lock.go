@@ -50,7 +50,7 @@ func (c *Client) LockObject(ctx context.Context, objectURL string, accessMode st
 		if err := c.checkSafety(OpLock, "LockObject"); err != nil {
 			return nil, err
 		}
-		if c.config.Safety.ReadOnly && !c.config.Safety.DryRun {
+		if c.config.Safety.ReadOnly {
 			mode := accessMode
 			if mode == "" {
 				mode = "MODIFY"

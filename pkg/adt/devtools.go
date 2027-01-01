@@ -840,7 +840,7 @@ func DefaultUnitTestFlags() UnitTestRunFlags {
 // path that posts an ABAP Unit run (RunUnitTests, GetCodeCoverage) calls it.
 // Harmless runs are unchanged.
 func (c *Client) checkUnitTestRisk(flags *UnitTestRunFlags, opName string) error {
-	if flags != nil && (flags.Dangerous || flags.Critical) && c.config.Safety.ReadOnly && !c.config.Safety.DryRun {
+	if flags != nil && (flags.Dangerous || flags.Critical) && c.config.Safety.ReadOnly {
 		return fmt.Errorf("operation '%s' with dangerous or critical tests is blocked: read-only mode enabled (run without include_dangerous)", opName)
 	}
 	return nil
@@ -965,16 +965,32 @@ func (c *Client) RunUnitTests(ctx context.Context, objectURL string, flags *Unit
 	return parseUnitTestResult(resp.Body)
 }
 
+// saveDebugXML keeps a raw ABAP Unit answer for VSP_DEBUG_XML, in a file of
+// its own in the temp folder that only this user can read, and says on stderr
+// where it is.
+func saveDebugXML(data []byte) {
+	f, err := os.CreateTemp("", "vsp-aunit-*.xml")
+	if err == nil {
+		_, err = f.Write(data)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[DEBUG] Raw ABAP Unit XML not saved: %v\n", err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[DEBUG] Raw ABAP Unit XML saved to %s (%d bytes)\n", f.Name(), len(data))
+}
+
 func parseUnitTestResult(data []byte) (*UnitTestResult, error) {
 	// Handle empty response (no test classes found)
 	if len(data) == 0 {
 		return &UnitTestResult{Classes: []UnitTestClass{}}, nil
 	}
 
-	// Debug: write raw XML to stderr if VSP_DEBUG_XML is set
 	if os.Getenv("VSP_DEBUG_XML") != "" {
-		_ = os.WriteFile("aunit_debug.xml", data, 0644)
-		fmt.Fprintf(os.Stderr, "[DEBUG] Raw ABAP Unit XML saved to aunit_debug.xml (%d bytes)\n", len(data))
+		saveDebugXML(data)
 	}
 
 	if err := checkAnswerRoot(data, "runResult"); err != nil {

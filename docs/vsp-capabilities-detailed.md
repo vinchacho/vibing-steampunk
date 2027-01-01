@@ -185,7 +185,7 @@ SQLScript debugging via WebSocket connection.
 
 | Tool | Description | Key Parameters |
 |------|-------------|----------------|
-| **AMDPDebuggerStart** | Start AMDP debug session | `class`, `method` |
+| **AMDPDebuggerStart** | Start AMDP debug session | `user`, `cascade_mode` |
 | **AMDPDebuggerStep** | Step through SQLScript | `step_type` |
 | **AMDPDebuggerGetVariables** | Inspect HANA variables | - |
 
