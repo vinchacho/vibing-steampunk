@@ -79,3 +79,20 @@ func TestAMDPStartRefusesAnImpossibleUser(t *testing.T) {
 		})
 	}
 }
+
+// The start ends the debugged user's open session: not somebody else's under
+// --read-only.
+func TestAMDPStartUnderReadOnlyIsForOneselfOnly(t *testing.T) {
+	f := newFakeZADTVSP(t)
+	s := NewServer(&Config{BaseURL: f.URL, Username: "TESTUSER", Password: "x", Client: "100", Language: "EN", Mode: "hyperfocused", ReadOnly: true})
+	res, _ := s.handleAMDPDebuggerStart(context.Background(), toolArgs(map[string]any{"user": "DEMOUSER"}))
+	if !res.IsError || !strings.Contains(amdpResultText(t, res), "read-only") {
+		t.Errorf("debugging another user was not refused: %s", amdpResultText(t, res))
+	}
+	if n := f.opened.Load(); n != 0 {
+		t.Errorf("%d connections were opened", n)
+	}
+	if res, _ := s.handleAMDPDebuggerStart(context.Background(), toolArgs(map[string]any{"user": "testuser"})); res.IsError {
+		t.Errorf("debugging oneself was refused: %s", amdpResultText(t, res))
+	}
+}

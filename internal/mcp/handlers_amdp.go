@@ -63,6 +63,11 @@ func (s *Server) handleAMDPDebuggerStart(ctx context.Context, request mcp.CallTo
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart: %v", err)), nil
 	}
+	// Starting ends the debugged user's open session, so under --read-only it
+	// may only be one's own.
+	if user != "" && s.config.ReadOnly && !strings.EqualFold(user, s.config.Username) {
+		return newToolResultError(fmt.Sprintf("AMDPDebuggerStart: debugging another user (%s) is blocked: read-only mode enabled, and the start would end that user's open AMDP session", user)), nil
+	}
 
 	// Reserve the session first: a second start meanwhile is refused instead
 	// of leaving one of the two connections open and forgotten.
