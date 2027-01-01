@@ -81,7 +81,7 @@ func TestWrapMermaidHTML(t *testing.T) {
 	if !strings.Contains(html, "mermaid") {
 		t.Error("Should contain mermaid div")
 	}
-	if !strings.Contains(html, "A-->B") {
+	if !strings.Contains(html, "A--&gt;B") {
 		t.Error("Should contain mermaid text")
 	}
 	if !strings.Contains(html, "cdn.jsdelivr.net/npm/mermaid") {

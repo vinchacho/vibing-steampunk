@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"sort"
 	"strings"
@@ -554,6 +555,7 @@ func outputTRBoundaries(cmd *cobra.Command, report *graph.TransportBoundaryRepor
 }
 
 func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) {
+	esc := html.EscapeString
 	status := transportBoundaryStatus(report)
 	statusClass := "PASS"
 	switch status {
@@ -586,9 +588,9 @@ func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) 
   nav.toc a { text-decoration: none; color: #1565c0; }
 </style>
 </head><body>
-`, report.Scope)
+`, esc(report.Scope))
 
-	fmt.Printf("<h1>Transport Boundaries: %s</h1>\n", report.Scope)
+	fmt.Printf("<h1>Transport Boundaries: %s</h1>\n", esc(report.Scope))
 	fmt.Printf("<p><strong class=%q>%s</strong></p>\n", statusClass, status)
 
 	// TOC
@@ -625,7 +627,7 @@ func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) 
 		fmt.Println("<table><tr><th>Source</th><th>Target</th><th>Edge</th><th>Target Package</th></tr>")
 		for _, e := range report.Missing {
 			fmt.Printf("<tr><td>%s %s</td><td>%s %s</td><td>%s</td><td>%s</td></tr>\n",
-				e.SourceType, e.SourceName, e.TargetType, e.TargetName, e.EdgeKind, e.TargetPackage)
+				esc(e.SourceType), esc(e.SourceName), esc(e.TargetType), esc(e.TargetName), esc(e.EdgeKind), esc(e.TargetPackage))
 		}
 		fmt.Println("</table>")
 	}
@@ -636,7 +638,7 @@ func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) 
 		fmt.Println("<table><tr><th>Source</th><th>Target</th><th>Edge</th></tr>")
 		for _, e := range report.Standard {
 			fmt.Printf("<tr><td>%s %s</td><td>%s %s</td><td>%s</td></tr>\n",
-				e.SourceType, e.SourceName, e.TargetType, e.TargetName, e.EdgeKind)
+				esc(e.SourceType), esc(e.SourceName), esc(e.TargetType), esc(e.TargetName), esc(e.EdgeKind))
 		}
 		fmt.Println("</table>")
 	}
@@ -646,7 +648,7 @@ func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) 
 		fmt.Printf("<h2 id=\"dynamic\" class=\"WARN\">Dynamic Calls (%d)</h2>\n", len(report.Dynamic))
 		fmt.Println("<table><tr><th>Source</th><th>Detail</th></tr>")
 		for _, e := range report.Dynamic {
-			fmt.Printf("<tr><td>%s %s</td><td>%s</td></tr>\n", e.SourceType, e.SourceName, e.RefDetail)
+			fmt.Printf("<tr><td>%s %s</td><td>%s</td></tr>\n", esc(e.SourceType), esc(e.SourceName), esc(e.RefDetail))
 		}
 		fmt.Println("</table>")
 	}
@@ -661,11 +663,11 @@ func printTRBoundariesHTML(report *graph.TransportBoundaryReport, details bool) 
 					fmt.Println("</table>")
 				}
 				currentPkg = e.TargetPackage
-				fmt.Printf("<h3>%s</h3>\n", currentPkg)
+				fmt.Printf("<h3>%s</h3>\n", esc(currentPkg))
 				fmt.Println("<table><tr><th>Source Pkg</th><th>Source</th><th>Target</th><th>Edge</th></tr>")
 			}
 			fmt.Printf("<tr><td>%s</td><td>%s %s</td><td>%s %s</td><td>%s</td></tr>\n",
-				e.SourcePackage, e.SourceType, e.SourceName, e.TargetType, e.TargetName, e.EdgeKind)
+				esc(e.SourcePackage), esc(e.SourceType), esc(e.SourceName), esc(e.TargetType), esc(e.TargetName), esc(e.EdgeKind))
 		}
 		if currentPkg != "" {
 			fmt.Println("</table>")

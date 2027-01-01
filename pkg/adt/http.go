@@ -19,13 +19,23 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-// httpTraceEnabled reports whether the VSP_HTTP_TRACE env var requests raw
-// HTTP request/response dumps to stderr. Diagnostic-only — never leaves the
-// binary switched on by default, and Authorization / Cookie values are
-// redacted so the dump is safe to paste.
+// VSP_HTTP_TRACE turns on a dump of every HTTP request and response, for
+// diagnosis only:
+//
+//	1, true  method, address, headers and the size of each body
+//	body     the same, plus the start of each body
+//
+// Credentials, cookies, CSRF tokens and lock handles are replaced in the
+// address and headers in both modes. Host, user and object names stay, and so
+// does anything inside a body (source code, table rows, lock handles), which
+// is why printing bodies has to be asked for.
 func httpTraceEnabled() bool {
 	v := os.Getenv("VSP_HTTP_TRACE")
-	return v == "1" || strings.EqualFold(v, "true")
+	return v == "1" || strings.EqualFold(v, "true") || httpTraceBodies()
+}
+
+func httpTraceBodies() bool {
+	return strings.EqualFold(os.Getenv("VSP_HTTP_TRACE"), "body")
 }
 
 const httpTraceBodyLimit = 4096
@@ -55,30 +65,90 @@ func traceWriter() io.Writer {
 	return traceOut
 }
 
+const traceRedacted = "[REDACTED]"
+
+// traceSecretName reports whether a header or query parameter of this name
+// carries something that lets its reader act as the user or under their lock.
+func traceSecretName(name string) bool {
+	name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
+	for _, part := range []string{"authorization", "authentication", "cookie", "csrf", "token", "lockhandle",
+		"password", "secret", "ticket", "sessionid", "contextid", "apikey", "saml", "assertion"} {
+		if strings.Contains(name, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// traceURL returns an address, absolute or relative, without its secrets.
+func traceURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[unreadable address]"
+	}
+	if u.User != nil {
+		u.User = url.User("REDACTED")
+	}
+	if u.Fragment != "" {
+		u.Fragment, u.RawFragment = "REDACTED", "" // a logon redirect can carry a token here
+	}
+	pairs := strings.Split(u.RawQuery, "&")
+	for i, pair := range pairs {
+		name, _, hasValue := strings.Cut(pair, "=")
+		plain, err := url.QueryUnescape(name)
+		if hasValue && (err != nil || strings.EqualFold(plain, "code") || traceSecretName(plain)) {
+			pairs[i] = name + "=" + traceRedacted
+		}
+	}
+	u.RawQuery = strings.Join(pairs, "&")
+	return u.String()
+}
+
+// traceHeaderValue returns a header's value as the trace may show it.
+func traceHeaderValue(name, v string) string {
+	switch {
+	case strings.EqualFold(name, "X-CSRF-Token") && (strings.EqualFold(v, "fetch") || strings.EqualFold(v, "Required")):
+		return v // the handshake, not a token
+	case strings.EqualFold(name, "Set-Cookie"):
+		if cookie, _, ok := strings.Cut(v, "="); ok {
+			return cookie + "=" + traceRedacted
+		}
+		return traceRedacted
+	case traceSecretName(name):
+		return traceRedacted
+	case strings.EqualFold(name, "Location"), strings.EqualFold(name, "Content-Location"), strings.EqualFold(name, "Referer"):
+		return traceURL(v)
+	}
+	return v
+}
+
+func traceHeadersAndBody(w io.Writer, prefix string, header http.Header, body []byte) {
+	for k, vs := range header {
+		for _, v := range vs {
+			fmt.Fprintf(w, "%s %s: %s\n", prefix, k, traceHeaderValue(k, v))
+		}
+	}
+	if len(body) == 0 {
+		return
+	}
+	if !httpTraceBodies() {
+		fmt.Fprintf(w, "%s body: %d bytes (not shown; VSP_HTTP_TRACE=body prints it)\n", prefix, len(body))
+		return
+	}
+	fmt.Fprintf(w, "%s body (%d bytes; may hold source code, table data or secrets, do not share):\n%s\n",
+		prefix, len(body), body[:min(len(body), httpTraceBodyLimit)])
+	if len(body) > httpTraceBodyLimit {
+		fmt.Fprintf(w, "%s ... (truncated)\n", prefix)
+	}
+}
+
 func traceHTTPRequest(req *http.Request, body []byte) {
 	if !httpTraceEnabled() {
 		return
 	}
 	w := traceWriter()
-	fmt.Fprintf(w, "\n>>> HTTP %s %s %s\n", time.Now().UTC().Format(time.RFC3339Nano), req.Method, req.URL.String())
-	for k, vs := range req.Header {
-		for _, v := range vs {
-			if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") {
-				v = "[REDACTED]"
-			}
-			fmt.Fprintf(w, ">>> %s: %s\n", k, v)
-		}
-	}
-	if len(body) > 0 {
-		trunc := body
-		if len(trunc) > httpTraceBodyLimit {
-			trunc = trunc[:httpTraceBodyLimit]
-		}
-		fmt.Fprintf(w, ">>> body (%d bytes):\n%s\n", len(body), string(trunc))
-		if len(body) > httpTraceBodyLimit {
-			fmt.Fprintf(w, ">>> ... (truncated)\n")
-		}
-	}
+	fmt.Fprintf(w, "\n>>> HTTP %s %s %s\n", time.Now().UTC().Format(time.RFC3339Nano), req.Method, traceURL(req.URL.String()))
+	traceHeadersAndBody(w, ">>>", req.Header, body)
 }
 
 func traceHTTPResponse(resp *http.Response, body []byte) {
@@ -87,26 +157,7 @@ func traceHTTPResponse(resp *http.Response, body []byte) {
 	}
 	w := traceWriter()
 	fmt.Fprintf(w, "<<< HTTP %d %s\n", resp.StatusCode, resp.Status)
-	for k, vs := range resp.Header {
-		for _, v := range vs {
-			if strings.EqualFold(k, "Set-Cookie") {
-				if i := strings.Index(v, "="); i > 0 {
-					v = v[:i] + "=[REDACTED]"
-				}
-			}
-			fmt.Fprintf(w, "<<< %s: %s\n", k, v)
-		}
-	}
-	if len(body) > 0 {
-		trunc := body
-		if len(trunc) > httpTraceBodyLimit {
-			trunc = trunc[:httpTraceBodyLimit]
-		}
-		fmt.Fprintf(w, "<<< body (%d bytes):\n%s\n", len(body), string(trunc))
-		if len(body) > httpTraceBodyLimit {
-			fmt.Fprintf(w, "<<< ... (truncated)\n")
-		}
-	}
+	traceHeadersAndBody(w, "<<<", resp.Header, body)
 	fmt.Fprintln(w)
 }
 

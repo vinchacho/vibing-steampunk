@@ -144,9 +144,12 @@ func (s *Server) registerDebuggerTools(shouldRegister func(string) bool) {
 func (s *Server) registerAMDPTools(shouldRegister func(string) bool) {
 	if shouldRegister("AMDPDebuggerStart") {
 		s.mcpServer.AddTool(mcp.NewTool("AMDPDebuggerStart",
-			mcp.WithDescription("Start an AMDP (HANA SQLScript) debug session with persistent goroutine. Creates a background goroutine that maintains the HTTP session cookies. Use AMDPDebuggerStep/AMDPGetVariables to interact, AMDPDebuggerStop to terminate."),
+			mcp.WithDescription("Start an AMDP (HANA SQLScript) debug session with persistent goroutine. Creates a background goroutine that maintains the HTTP session cookies. Use AMDPDebuggerStep/AMDPGetVariables to interact, AMDPDebuggerStop to terminate. Ends any AMDP debug session the debugged user already has open."),
 			mcp.WithString("user",
 				mcp.Description("User to debug (defaults to current user)"),
+			),
+			mcp.WithString("cascade_mode",
+				mcp.Description("Cascade mode: FULL (default) or NONE"),
 			),
 		), s.handleAMDPDebuggerStart)
 	}

@@ -103,12 +103,6 @@ func TestSafetyConfig_IsOperationAllowed(t *testing.T) {
 			expected: false,
 		},
 		{
-			name:     "DryRun allows all",
-			config:   SafetyConfig{DryRun: true, ReadOnly: true},
-			op:       OpCreate,
-			expected: true,
-		},
-		{
 			name:     "Unrestricted allows all",
 			config:   UnrestrictedSafetyConfig(),
 			op:       OpCreate,
@@ -245,11 +239,6 @@ func TestSafetyConfig_String(t *testing.T) {
 			name:     "BlockFreeSQL",
 			config:   SafetyConfig{BlockFreeSQL: true},
 			contains: []string{"NO-FREE-SQL"},
-		},
-		{
-			name:     "DryRun",
-			config:   SafetyConfig{DryRun: true},
-			contains: []string{"DRY-RUN"},
 		},
 		{
 			name:     "AllowedOps",

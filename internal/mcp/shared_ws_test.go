@@ -22,6 +22,9 @@ type fakeZADTVSP struct {
 	refuse       atomic.Bool
 	hold         chan struct{} // when set, a job status waits for it
 	polled       chan struct{} // gets a value when a job status is asked for
+
+	mu     sync.Mutex
+	starts []any // the params of each AMDP start
 }
 
 func newFakeZADTVSP(t *testing.T) *fakeZADTVSP {
@@ -51,6 +54,11 @@ func newFakeZADTVSP(t *testing.T) *fakeZADTVSP {
 			var req map[string]any
 			if c.ReadJSON(&req) != nil {
 				return
+			}
+			if req["domain"] == "amdp" && req["action"] == "start" {
+				f.mu.Lock()
+				f.starts = append(f.starts, req["params"])
+				f.mu.Unlock()
 			}
 			if req["action"] == "getJobStatus" {
 				f.polled <- struct{}{}

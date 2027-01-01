@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"html"
 	"sort"
 	"strings"
 )
@@ -58,7 +59,9 @@ func ConfigUsageToMermaid(result *ConfigUsageResult) string {
 	return sb.String()
 }
 
-// WrapMermaidHTML wraps Mermaid diagram text in a minimal self-contained HTML page.
+// WrapMermaidHTML wraps Mermaid diagram text in a minimal self-contained HTML
+// page. Title and diagram hold names from SAP, so both are escaped; the browser
+// decodes the diagram again before Mermaid reads it.
 func WrapMermaidHTML(title, mermaidText string) string {
 	return fmt.Sprintf(`<!DOCTYPE html>
 <html><head>
@@ -72,7 +75,7 @@ func WrapMermaidHTML(title, mermaidText string) string {
 </div>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script>mermaid.initialize({startOnLoad:true,theme:'dark'})</script>
-</body></html>`, title, title, mermaidText)
+</body></html>`, html.EscapeString(title), html.EscapeString(title), html.EscapeString(mermaidText))
 }
 
 // GraphToMermaid renders a Graph as a Mermaid flowchart with:
